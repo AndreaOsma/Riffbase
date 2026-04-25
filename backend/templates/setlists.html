@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Setlists{% endblock %}
+{% block body %}
+<header>
+  <div>
+    <span class="badge">Studio</span>
+    <h1>Setlists</h1>
+  </div>
+</header>
+
+<nav class="nav">
+  <a href="/">Home</a>
+  <a href="/songs">Songs</a>
+  <a href="/calendar">Calendar</a>
+  <a href="/sheets">Scores</a>
+  <a href="/albums">Albums</a>
+</nav>
+
+<section class="panel">
+  <p style="margin:0;color:var(--muted)">
+    Setlists view is enabled in backend. If you want, the next step can connect this page
+    to persistent storage the same way as songs.
+  </p>
+</section>
+{% endblock %}

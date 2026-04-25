@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}New song{% endblock %}
+{% block body %}
+<header>
+  <div>
+    <span class="badge">Songs</span>
+    <h1>New song</h1>
+  </div>
+</header>
+
+<nav class="nav">
+  <a href="{{ url_for('songs_index') }}">← Songs</a>
+  <a href="{{ url_for('index') }}">Lyrics</a>
+  <a href="/">Calendar</a>
+</nav>
+
+{% if error %}
+  <p class="error">{{ error }}</p>
+{% endif %}
+
+<form class="panel" method="post" action="{{ url_for('songs_new') }}">
+  {% if write_token %}
+    <input type="hidden" name="token" value="{{ write_token }}" />
+  {% endif %}
+  <p>
+    <label for="title">Song title</label>
+    <input type="text" id="title" name="title" required maxlength="200" value="{{ title_val|default('', true)|e }}" />
+  </p>
+  <button type="submit" class="btn btn-primary">Create</button>
+</form>
+{% endblock %}

@@ -1,0 +1,10 @@
+body[data-theme="light"] {
+  --bg: #f7efe6;
+  --surface: rgba(255, 248, 240, 0.93);
+  --border: rgba(90, 39, 41, 0.32);
+  --text: #2b1718;
+  --muted: rgba(43, 23, 24, 0.88);
+  --accent: #a32245;
+  --accent-dim: #64172c;
+  --wave: #64172c;
+}

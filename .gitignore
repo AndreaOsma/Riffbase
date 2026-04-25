@@ -1,0 +1,16 @@
+# Build & Cache
+node_modules/
+dist/
+.vite/
+.DS_Store
+
+# Python
+**/__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# Local Config
+.env
+.env.*.local
+branding.py

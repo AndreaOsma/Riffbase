@@ -1,0 +1,68 @@
+# Self-hosted stack: nginx (SPA + /api proxy) + Studio API + SQLite volume.
+# From this directory:
+#
+#   cp .env.example .env   # optional: set STUDIO_HTTP_PORT, VITE_*, STUDIO_BAND_NAME
+#   docker compose up -d --build
+#
+# Open http://127.0.0.1:${STUDIO_HTTP_PORT:-8080}/ (see .env.example).
+
+services:
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      args:
+        VITE_API_BASE: /api
+        VITE_PUBLIC_BASE: /
+        VITE_APP_RUNTIME: selfhosted
+        VITE_APP_TITLE: ${VITE_APP_TITLE:-Studio Scores}
+        VITE_BRAND_STUDIO_TITLE: ${VITE_BRAND_STUDIO_TITLE:-}
+        VITE_BAND_NAME: ${VITE_BAND_NAME:-}
+        VITE_STORAGE_PREFIX: ${VITE_STORAGE_PREFIX:-music-studio}
+        VITE_SHOW_LANGUAGE_SELECTOR: ${VITE_SHOW_LANGUAGE_SELECTOR:-true}
+        VITE_BILLING_ENABLED: "false"
+        VITE_SAAS_PORTAL_ENABLED: "false"
+        VITE_MULTITENANCY_ENABLED: "false"
+        VITE_LOCALE_FIXED: ${VITE_LOCALE_FIXED:-}
+    image: ${STUDIO_WEB_IMAGE:-music-studio-web:local}
+    ports:
+      - "${STUDIO_HTTP_PORT:-8080}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  api:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    image: ${STUDIO_API_IMAGE:-music-studio-api:local}
+    environment:
+      STUDIO_DB_PATH: /data/studio.db
+      APP_RUNTIME: selfhosted
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      STUDIO_BAND_NAME: ${STUDIO_BAND_NAME:-Band}
+      # Studio API → Cloudflare Account API (list/create Access directory users). Optional.
+      # Must match .env; see .env.example. This is not the end-user’s browser session.
+      CF_ACCESS_ACCOUNT_ID: ${CF_ACCESS_ACCOUNT_ID:-}
+      CF_ACCESS_API_TOKEN: ${CF_ACCESS_API_TOKEN:-}
+      CF_ACCESS_USERS_URL: ${CF_ACCESS_USERS_URL:-}
+      CF_ACCESS_HEALTH_PROBE: ${CF_ACCESS_HEALTH_PROBE:-0}
+    volumes:
+      - studio_sqlite:/data
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request,sys;sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=3).getcode()==200 else 1)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 25s
+
+volumes:
+  studio_sqlite:

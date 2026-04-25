@@ -1,0 +1,16 @@
+{
+  "name": "Studio - Partituras",
+  "short_name": "Studio",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#141218",
+  "theme_color": "#8f2041",
+  "icons": [
+    {
+      "src": "/pwa-piano.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
