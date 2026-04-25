@@ -3,7 +3,7 @@
 #   pip install --no-deps basic-pitch==0.4.0
 # (see Dockerfile; avoids pulling tensorflow on Linux/Python 3.12.)
 
-onnxruntime>=1.16,<2
+onnxruntime>=1.25.0,<2
 numpy>=1.23
 scipy>=1.11
 librosa>=0.10
