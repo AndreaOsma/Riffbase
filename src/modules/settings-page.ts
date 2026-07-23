@@ -8,7 +8,8 @@ import { fetchJson } from "../utils/http";
 import { showToast } from "../utils/toast";
 import { escapeHtml } from "../utils/sanitize";
 import { buildSettingsMainViewMarkup } from "./settings-page-markup";
-import type { AdvancedSettings, BrandingSettings, ProGrantRow, ThemeCustom, ThemePreset } from "../types/studio";
+import type { AdvancedSettings, BrandingSettings, BrandingVersionRow, ProGrantRow, ThemeCustom, ThemePreset } from "../types/studio";
+import { syncAppearanceFromThemePreset } from "../app/appearance-mode";
 import {
   applyRuntimeBranding,
   applyThemePreset,
@@ -16,16 +17,54 @@ import {
   type RuntimeBranding,
 } from "../app/theme-branding";
 
+function initSettingsTabs(): void {
+  const nav = document.querySelector(".settings-tabs");
+  if (!nav) return;
+  const panels = document.querySelectorAll<HTMLElement>("[data-settings-panel]");
+  const buttons = nav.querySelectorAll<HTMLButtonElement>("[data-settings-tab]");
+  const setTab = (tab: string) => {
+    buttons.forEach((btn) => {
+      const active = btn.dataset.settingsTab === tab;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-selected", active ? "true" : "false");
+    });
+    panels.forEach((panel) => {
+      const show = panel.dataset.settingsPanel === tab;
+      panel.hidden = !show;
+    });
+    const url = new URL(window.location.href);
+    if (!url.searchParams.get("view")) {
+      url.searchParams.set("view", "settings");
+    }
+    if (tab === "appearance") {
+      url.searchParams.delete("tab");
+    } else {
+      url.searchParams.set("tab", tab);
+    }
+    const next = url.searchParams.toString();
+    window.history.replaceState({}, "", next ? `${url.pathname}?${next}` : url.pathname);
+  };
+  const qsTab = new URLSearchParams(window.location.search).get("tab");
+  const initial = qsTab === "workspace" ? "workspace" : "appearance";
+  setTab(initial);
+  buttons.forEach((btn) => {
+    btn.addEventListener("click", () => setTab(btn.dataset.settingsTab || "appearance"));
+  });
+}
+
 export function mountSettingsMainView(cont: HTMLElement, runtimeBranding: RuntimeBranding): void {
   cont.innerHTML = buildSettingsMainViewMarkup();
-const emojiInput = document.getElementById("settings-favicon-emoji") as HTMLInputElement | null;
+  initSettingsTabs();
+  const emojiInput = document.getElementById("settings-favicon-emoji") as HTMLInputElement | null;
 const imageInput = document.getElementById("settings-favicon-image") as HTMLInputElement | null;
 const fileInput = document.getElementById("settings-favicon-file") as HTMLInputElement | null;
 const previewEmoji = document.getElementById("settings-favicon-preview-emoji") as HTMLElement | null;
 const previewImage = document.getElementById("settings-favicon-preview-image") as HTMLImageElement | null;
 const bandNameInput = document.getElementById("settings-band-name") as HTMLInputElement | null;
 const brandTitleInput = document.getElementById("settings-brand-title") as HTMLInputElement | null;
-const instagramEmbedInput = document.getElementById("settings-instagram-embed-url") as HTMLInputElement | null;
+const brandingVersionLabelInput = document.getElementById("settings-brand-version-label") as HTMLInputElement | null;
+const brandingVersionsList = document.getElementById("settings-brand-versions-list") as HTMLElement | null;
+const brandingVersionSaveBtn = document.getElementById("btn-branding-save-version") as HTMLButtonElement | null;
 const themePresetInput = document.getElementById("settings-theme-preset") as HTMLSelectElement | null;
 const customThemeGrid = document.getElementById("settings-theme-custom-grid") as HTMLElement | null;
 const customThemeInputs = {
@@ -56,7 +95,8 @@ const applyCustomThemeToInputs = (theme: ThemeCustom) => {
 };
 const toggleCustomThemeVisibility = () => {
   if (!customThemeGrid || !themePresetInput) return;
-  customThemeGrid.style.display = themePresetInput.value === "custom" ? "grid" : "none";
+  const isCustom = themePresetInput.value === "custom";
+  customThemeGrid.hidden = !isCustom;
 };
 
 type SettingsAcl = {
@@ -74,7 +114,7 @@ let settingsAcl: SettingsAcl = {
 const applyBrandingAclUi = () => {
   const lockId = !settingsAcl.branding_identity_editable;
   const lockTheme = !settingsAcl.theme_editable;
-  [bandNameInput, brandTitleInput, instagramEmbedInput, emojiInput, imageInput, fileInput].forEach((el) => {
+  [bandNameInput, brandTitleInput, emojiInput, imageInput, fileInput].forEach((el) => {
     if (el) el.disabled = lockId;
   });
   document.getElementById("btn-favicon-clear-image")?.toggleAttribute("disabled", lockId);
@@ -87,6 +127,50 @@ const applyBrandingAclUi = () => {
   if (brandingSave) {
     brandingSave.disabled = !(settingsAcl.theme_editable || settingsAcl.branding_identity_editable);
   }
+  if (brandingVersionLabelInput) brandingVersionLabelInput.disabled = !settingsAcl.branding_identity_editable;
+  if (brandingVersionSaveBtn) brandingVersionSaveBtn.disabled = !settingsAcl.branding_identity_editable;
+  const hint = document.getElementById("settings-branding-hint");
+  if (hint) {
+    if (lockId && !lockTheme) {
+      hint.hidden = false;
+      hint.textContent = t("settingsBrandingThemeOnlyHint");
+    } else if (lockId && lockTheme) {
+      hint.hidden = false;
+      hint.textContent = t("settingsBrandingReadOnlyHint");
+    } else {
+      hint.hidden = true;
+      hint.textContent = "";
+    }
+  }
+};
+
+const renderBrandingVersions = (rows: BrandingVersionRow[]) => {
+  if (!brandingVersionsList) return;
+  if (!rows.length) {
+    brandingVersionsList.innerHTML = `<p style="margin:0; color:var(--muted);">${t("settingsIdentityVersioningEmpty")}</p>`;
+    return;
+  }
+  brandingVersionsList.innerHTML = rows.map((row) => `
+    <div class="panel" style="padding:0.55rem 0.7rem; display:flex; justify-content:space-between; gap:0.6rem; align-items:center; flex-wrap:wrap;">
+      <div>
+        <strong style="font-size:0.82rem;">${escapeHtml(String(row.label || t("settingsIdentityVersioningFallbackLabel", { id: row.id })))}</strong>
+        <div style="font-size:0.75rem; color:var(--muted);">
+          ${escapeHtml(new Date(String(row.created_at || Date.now())).toLocaleString())}${row.created_by ? ` · ${escapeHtml(String(row.created_by))}` : ""}
+        </div>
+      </div>
+      <button class="btn btn-ghost btn-compact" data-branding-restore-id="${row.id}">${t("settingsIdentityVersioningRestoreBtn")}</button>
+    </div>
+  `).join("");
+};
+
+const loadBrandingVersions = async () => {
+  if (!brandingVersionsList) return;
+  try {
+    const rows = await fetchJson<BrandingVersionRow[]>(`${API_SETTINGS}/branding/versions`, { credentials: "same-origin" });
+    renderBrandingVersions(Array.isArray(rows) ? rows : []);
+  } catch {
+    brandingVersionsList.innerHTML = `<p style="margin:0; color:var(--muted);">${t("settingsIdentityVersioningLoadFail")}</p>`;
+  }
 };
 
 const refreshPreview = () => {
@@ -95,23 +179,35 @@ const refreshPreview = () => {
   if (previewEmoji) previewEmoji.textContent = emoji;
   if (previewImage) {
     if (image) {
-      previewImage.style.display = "inline-block";
+      previewImage.hidden = false;
       previewImage.src = image;
     } else {
-      previewImage.style.display = "none";
-      previewImage.src = "";
+      previewImage.hidden = true;
+      previewImage.removeAttribute("src");
     }
   }
 };
+const previewIdentityFields = () => {
+  if (!settingsAcl.branding_identity_editable) return;
+  const title = (brandTitleInput?.value || "").trim();
+  const name = (bandNameInput?.value || "").trim();
+  const topbar = document.getElementById("topbar-brand");
+  if (topbar) topbar.textContent = title || runtimeBranding.brandTitle;
+  const dashboardBandName = document.getElementById("dashboard-band-name");
+  if (dashboardBandName) dashboardBandName.textContent = name || runtimeBranding.bandName;
+};
+
 fetchJson<BrandingSettings>(`${API_SETTINGS}/branding`, { credentials: "same-origin" }).then((settings) => {
   if (bandNameInput) bandNameInput.value = String(settings.band_name || "").trim() || runtimeBranding.bandName;
   if (brandTitleInput) brandTitleInput.value = String(settings.brand_title || "").trim() || runtimeBranding.brandTitle;
-  if (themePresetInput) themePresetInput.value = (settings.theme_preset || "dark");
-  applyCustomThemeToInputs(settings.theme_custom || parseThemeCustom(settings.theme_custom_json));
+  const preset = (settings.theme_preset || "dark") as ThemePreset;
+  if (themePresetInput) themePresetInput.value = preset;
+  const customTheme = settings.theme_custom || parseThemeCustom(settings.theme_custom_json);
+  applyCustomThemeToInputs(customTheme);
+  applyThemePreset(preset, customTheme);
   toggleCustomThemeVisibility();
   if (emojiInput) emojiInput.value = String(settings.favicon_emoji || "").trim() || "🎵";
   if (imageInput) imageInput.value = String(settings.favicon_image_url || "").trim();
-  if (instagramEmbedInput) instagramEmbedInput.value = String(settings.instagram_embed_url || "").trim();
   refreshPreview();
 }).catch(() => {
   if (bandNameInput && !bandNameInput.value) bandNameInput.value = runtimeBranding.bandName;
@@ -121,6 +217,8 @@ fetchJson<BrandingSettings>(`${API_SETTINGS}/branding`, { credentials: "same-ori
   if (emojiInput && !emojiInput.value) emojiInput.value = "🎵";
   refreshPreview();
 });
+bandNameInput?.addEventListener("input", previewIdentityFields);
+brandTitleInput?.addEventListener("input", previewIdentityFields);
 emojiInput?.addEventListener("input", refreshPreview);
 imageInput?.addEventListener("input", refreshPreview);
 themePresetInput?.addEventListener("change", () => {
@@ -160,7 +258,6 @@ document.getElementById("btn-branding-save")?.addEventListener("click", async ()
   const fullPayload = {
     band_name: (bandNameInput?.value || "").trim() || null,
     brand_title: (brandTitleInput?.value || "").trim() || null,
-    instagram_embed_url: (instagramEmbedInput?.value || "").trim() || null,
     theme_preset: themePreset,
     theme_custom: themeCustom,
     favicon_emoji: (emojiInput?.value || "").trim() || "🎵",
@@ -182,6 +279,10 @@ document.getElementById("btn-branding-save")?.addEventListener("click", async ()
       body: JSON.stringify(payload)
     });
     applyRuntimeBranding(runtimeBranding, saved);
+    const savedPreset = (saved.theme_preset || themePreset) as ThemePreset;
+    if (savedPreset === "light" || savedPreset === "dark") {
+      syncAppearanceFromThemePreset(savedPreset);
+    }
     if (bandNameInput) bandNameInput.value = saved.band_name || runtimeBranding.bandName;
     if (brandTitleInput) brandTitleInput.value = saved.brand_title || runtimeBranding.brandTitle;
     if (themePresetInput) themePresetInput.value = saved.theme_preset || themePreset;
@@ -194,39 +295,73 @@ document.getElementById("btn-branding-save")?.addEventListener("click", async ()
   }
 });
 
+brandingVersionSaveBtn?.addEventListener("click", async () => {
+  if (!settingsAcl.branding_identity_editable) {
+    showToast(t("toastNoPermSaveBranding"), "error", 2200);
+    return;
+  }
+  const label = String(brandingVersionLabelInput?.value || "").trim();
+  try {
+    await fetchJson(`${API_SETTINGS}/branding/versions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
+      body: JSON.stringify({ label: label || null }),
+    });
+    if (brandingVersionLabelInput) brandingVersionLabelInput.value = "";
+    showToast(t("toastIdentityVersionSaved"), "success", 1400);
+    await loadBrandingVersions();
+  } catch {
+    showToast(t("toastIdentityVersionSaveFail"), "error", 2200);
+  }
+});
+
+brandingVersionsList?.addEventListener("click", async (ev) => {
+  const target = ev.target as HTMLElement;
+  const btn = target.closest("[data-branding-restore-id]") as HTMLElement | null;
+  if (!btn) return;
+  if (!settingsAcl.branding_identity_editable) {
+    showToast(t("toastNoPermSaveBranding"), "error", 2200);
+    return;
+  }
+  const id = Number(btn.dataset.brandingRestoreId || 0);
+  if (!id) return;
+  if (!window.confirm(t("settingsIdentityVersioningConfirmRestore"))) return;
+  try {
+    const restored = await fetchJson<BrandingSettings>(`${API_SETTINGS}/branding/versions/${id}/restore`, {
+      method: "POST",
+      credentials: "same-origin",
+    });
+    applyRuntimeBranding(runtimeBranding, restored);
+    if (bandNameInput) bandNameInput.value = String(restored.band_name || runtimeBranding.bandName);
+    if (brandTitleInput) brandTitleInput.value = String(restored.brand_title || runtimeBranding.brandTitle);
+    if (themePresetInput) themePresetInput.value = String(restored.theme_preset || "dark");
+    applyCustomThemeToInputs(restored.theme_custom || parseThemeCustom(restored.theme_custom_json));
+    if (emojiInput) emojiInput.value = String(restored.favicon_emoji || "🎵");
+    if (imageInput) imageInput.value = String(restored.favicon_image_url || "");
+    toggleCustomThemeVisibility();
+    refreshPreview();
+    showToast(t("toastIdentityVersionRestored"), "success", 1500);
+  } catch {
+    showToast(t("toastIdentityVersionRestoreFail"), "error", 2200);
+  }
+});
+
+void loadBrandingVersions();
+
 const advInputs = {
   licRightsOwner: document.getElementById("adv-lic-rights-owner") as HTMLInputElement | null,
   licContactEmail: document.getElementById("adv-lic-contact-email") as HTMLInputElement | null,
   licPro: document.getElementById("adv-lic-pro") as HTMLInputElement | null,
   licNotesDefault: document.getElementById("adv-lic-notes-default") as HTMLTextAreaElement | null,
-  regionalTimezone: document.getElementById("adv-regional-timezone") as HTMLInputElement | null,
-  regionalDateFormat: document.getElementById("adv-regional-date-format") as HTMLInputElement | null,
-  regionalTimeFormat: document.getElementById("adv-regional-time-format") as HTMLSelectElement | null,
-  regionalLocale: document.getElementById("adv-regional-locale") as HTMLSelectElement | null,
-  workflowSongStatuses: document.getElementById("adv-workflow-song-statuses") as HTMLInputElement | null,
   namingTitlePrefix: document.getElementById("adv-naming-title-prefix") as HTMLInputElement | null,
   namingSlugStyle: document.getElementById("adv-naming-slug-style") as HTMLSelectElement | null,
   namingStrictDuplicates: document.getElementById("adv-naming-strict-duplicates") as HTMLInputElement | null,
-  notifEnabled: document.getElementById("adv-notif-enabled") as HTMLInputElement | null,
-  notifReminderHours: document.getElementById("adv-notif-reminder-hours") as HTMLInputElement | null,
-  notifWebhookUrl: document.getElementById("adv-notif-webhook-url") as HTMLInputElement | null,
-  retentionDays: document.getElementById("adv-retention-days") as HTMLInputElement | null,
-  retentionMonthlyExport: document.getElementById("adv-retention-monthly-export") as HTMLInputElement | null,
   templateEvent: document.getElementById("adv-template-event") as HTMLTextAreaElement | null,
-  templateSetlist: document.getElementById("adv-template-setlist") as HTMLTextAreaElement | null,
-  templateContract: document.getElementById("adv-template-contract") as HTMLTextAreaElement | null,
   roleViewerExport: document.getElementById("adv-role-viewer-export") as HTMLInputElement | null,
-  roleMemberEvents: document.getElementById("adv-role-member-events") as HTMLInputElement | null,
-  roleMemberSetlists: document.getElementById("adv-role-member-setlists") as HTMLInputElement | null,
   moduleHideScores: document.getElementById("adv-module-hide-scores") as HTMLInputElement | null,
-  brandLogoLight: document.getElementById("adv-brand-logo-light") as HTMLInputElement | null,
-  brandLogoDark: document.getElementById("adv-brand-logo-dark") as HTMLInputElement | null,
-  brandOgImage: document.getElementById("adv-brand-og-image") as HTMLInputElement | null,
-  brandLegalFooter: document.getElementById("adv-brand-legal-footer") as HTMLTextAreaElement | null,
-  saasGiftSeats: document.getElementById("adv-saas-gift-seats") as HTMLInputElement | null,
-  saasGiftDurationDays: document.getElementById("adv-saas-gift-duration-days") as HTMLInputElement | null,
-  saasGiftAutoExpire: document.getElementById("adv-saas-gift-auto-expire") as HTMLInputElement | null
 };
+let prevHideScores = false;
 
 const applyAdvancedAclUi = () => {
   const lock = !settingsAcl.advanced_editable;
@@ -235,6 +370,14 @@ const applyAdvancedAclUi = () => {
   Object.values(advInputs).forEach((el) => {
     if (el && "disabled" in el) (el as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement).disabled = lock;
   });
+  const workspaceTab = document.getElementById("settings-tab-workspace");
+  if (workspaceTab) {
+    workspaceTab.hidden = lock;
+    if (lock) {
+      const active = document.querySelector<HTMLButtonElement>('.settings-tab[data-settings-tab="appearance"]');
+      active?.click();
+    }
+  }
 };
 
 const loadAdvancedSettings = async () => {
@@ -244,33 +387,13 @@ const loadAdvancedSettings = async () => {
     if (advInputs.licContactEmail) advInputs.licContactEmail.value = adv.licensing?.contact_email_default || "";
     if (advInputs.licPro) advInputs.licPro.value = adv.licensing?.pro_default || "";
     if (advInputs.licNotesDefault) advInputs.licNotesDefault.value = adv.licensing?.notes_default || "";
-    if (advInputs.regionalTimezone) advInputs.regionalTimezone.value = adv.regional?.timezone || "Europe/Madrid";
-    if (advInputs.regionalDateFormat) advInputs.regionalDateFormat.value = adv.regional?.date_format || "YYYY-MM-DD";
-    if (advInputs.regionalTimeFormat) advInputs.regionalTimeFormat.value = adv.regional?.time_format || "24h";
-    if (advInputs.regionalLocale) advInputs.regionalLocale.value = adv.regional?.default_locale || "es";
-    if (advInputs.workflowSongStatuses) advInputs.workflowSongStatuses.value = adv.workflow?.song_statuses_csv || "";
     if (advInputs.namingTitlePrefix) advInputs.namingTitlePrefix.value = adv.naming?.song_title_prefix || "";
     if (advInputs.namingSlugStyle) advInputs.namingSlugStyle.value = adv.naming?.slug_style || "kebab";
     if (advInputs.namingStrictDuplicates) advInputs.namingStrictDuplicates.checked = !!adv.naming?.strict_duplicates;
-    if (advInputs.notifEnabled) advInputs.notifEnabled.checked = !!adv.notifications?.enabled;
-    if (advInputs.notifReminderHours) advInputs.notifReminderHours.value = String(adv.notifications?.reminder_hours_before_event || 24);
-    if (advInputs.notifWebhookUrl) advInputs.notifWebhookUrl.value = adv.notifications?.webhook_url || "";
-    if (advInputs.retentionDays) advInputs.retentionDays.value = String(adv.retention?.backup_retention_days || 30);
-    if (advInputs.retentionMonthlyExport) advInputs.retentionMonthlyExport.checked = !!adv.retention?.monthly_licensing_export_enabled;
     if (advInputs.templateEvent) advInputs.templateEvent.value = adv.templates?.event_default || "";
-    if (advInputs.templateSetlist) advInputs.templateSetlist.value = adv.templates?.setlist_default || "";
-    if (advInputs.templateContract) advInputs.templateContract.value = adv.templates?.contract_default || "";
     if (advInputs.roleViewerExport) advInputs.roleViewerExport.checked = adv.role_permissions?.viewer_can_export_licensing !== false;
-    if (advInputs.roleMemberEvents) advInputs.roleMemberEvents.checked = adv.role_permissions?.member_can_create_events !== false;
-    if (advInputs.roleMemberSetlists) advInputs.roleMemberSetlists.checked = adv.role_permissions?.member_can_edit_setlists !== false;
-    if (advInputs.moduleHideScores) advInputs.moduleHideScores.checked = !!adv.module_visibility?.hide_scores;
-    if (advInputs.brandLogoLight) advInputs.brandLogoLight.value = adv.branding_extended?.logo_light_url || "";
-    if (advInputs.brandLogoDark) advInputs.brandLogoDark.value = adv.branding_extended?.logo_dark_url || "";
-    if (advInputs.brandOgImage) advInputs.brandOgImage.value = adv.branding_extended?.og_image_url || "";
-    if (advInputs.brandLegalFooter) advInputs.brandLegalFooter.value = adv.branding_extended?.legal_footer || "";
-    if (advInputs.saasGiftSeats) advInputs.saasGiftSeats.value = String(adv.saas_gifts?.default_seats || 5);
-    if (advInputs.saasGiftDurationDays) advInputs.saasGiftDurationDays.value = String(adv.saas_gifts?.default_duration_days || 365);
-    if (advInputs.saasGiftAutoExpire) advInputs.saasGiftAutoExpire.checked = adv.saas_gifts?.auto_expire !== false;
+    prevHideScores = !!adv.module_visibility?.hide_scores;
+    if (advInputs.moduleHideScores) advInputs.moduleHideScores.checked = prevHideScores;
     const grantSeatsInput = document.getElementById("grant-seats") as HTMLInputElement | null;
     if (grantSeatsInput) {
       grantSeatsInput.value = String(adv.saas_gifts?.default_seats || 5);
@@ -285,61 +408,34 @@ document.getElementById("btn-advanced-save")?.addEventListener("click", async ()
     showToast(t("toastAdvancedAdminOnly"), "error", 2400);
     return;
   }
+  const hideScores = !!advInputs.moduleHideScores?.checked;
   const payload: AdvancedSettings = {
-    licensing: {
-      rights_owner_default: (advInputs.licRightsOwner?.value || "").trim(),
-      contact_email_default: (advInputs.licContactEmail?.value || "").trim(),
-      pro_default: (advInputs.licPro?.value || "").trim(),
-      notes_default: (advInputs.licNotesDefault?.value || "").trim()
-    },
-    regional: {
-      timezone: (advInputs.regionalTimezone?.value || "").trim(),
-      date_format: (advInputs.regionalDateFormat?.value || "").trim(),
-      time_format: (advInputs.regionalTimeFormat?.value as "24h" | "12h") || "24h",
-      default_locale: (advInputs.regionalLocale?.value as "es" | "en") || "es"
-    },
-    workflow: {
-      song_statuses_csv: (advInputs.workflowSongStatuses?.value || "").trim()
-    },
     naming: {
       song_title_prefix: (advInputs.namingTitlePrefix?.value || "").trim(),
       slug_style: (advInputs.namingSlugStyle?.value as "kebab" | "snake") || "kebab",
-      strict_duplicates: !!advInputs.namingStrictDuplicates?.checked
-    },
-    notifications: {
-      enabled: !!advInputs.notifEnabled?.checked,
-      reminder_hours_before_event: Number(advInputs.notifReminderHours?.value || 24),
-      webhook_url: (advInputs.notifWebhookUrl?.value || "").trim()
-    },
-    retention: {
-      backup_retention_days: Number(advInputs.retentionDays?.value || 30),
-      monthly_licensing_export_enabled: !!advInputs.retentionMonthlyExport?.checked
+      strict_duplicates: !!advInputs.namingStrictDuplicates?.checked,
     },
     templates: {
       event_default: (advInputs.templateEvent?.value || "").trim(),
-      setlist_default: (advInputs.templateSetlist?.value || "").trim(),
-      contract_default: (advInputs.templateContract?.value || "").trim()
     },
     role_permissions: {
-      viewer_can_export_licensing: !!advInputs.roleViewerExport?.checked,
-      member_can_create_events: !!advInputs.roleMemberEvents?.checked,
-      member_can_edit_setlists: !!advInputs.roleMemberSetlists?.checked
+      manager_can_publish_social: false,
+      member_can_publish_social: false,
     },
     module_visibility: {
-      hide_scores: !!advInputs.moduleHideScores?.checked
+      hide_scores: hideScores,
     },
-    branding_extended: {
-      logo_light_url: (advInputs.brandLogoLight?.value || "").trim(),
-      logo_dark_url: (advInputs.brandLogoDark?.value || "").trim(),
-      og_image_url: (advInputs.brandOgImage?.value || "").trim(),
-      legal_footer: (advInputs.brandLegalFooter?.value || "").trim()
-    }
   };
   if (APP_RUNTIME === "saas") {
-    payload.saas_gifts = {
-      default_seats: Number(advInputs.saasGiftSeats?.value || 5),
-      default_duration_days: Number(advInputs.saasGiftDurationDays?.value || 365),
-      auto_expire: !!advInputs.saasGiftAutoExpire?.checked
+    payload.licensing = {
+      rights_owner_default: (advInputs.licRightsOwner?.value || "").trim(),
+      contact_email_default: (advInputs.licContactEmail?.value || "").trim(),
+      pro_default: (advInputs.licPro?.value || "").trim(),
+      notes_default: (advInputs.licNotesDefault?.value || "").trim(),
+    };
+    payload.role_permissions = {
+      ...payload.role_permissions,
+      viewer_can_export_licensing: !!advInputs.roleViewerExport?.checked,
     };
   }
   try {
@@ -347,9 +443,13 @@ document.getElementById("btn-advanced-save")?.addEventListener("click", async ()
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       credentials: "same-origin",
-      body: JSON.stringify(payload)
+      body: JSON.stringify(payload),
     });
     showToast(t("toastAdvancedSaved"), "success", 1400);
+    if (hideScores !== prevHideScores) {
+      prevHideScores = hideScores;
+      showToast(t("toastAdvancedReloadHint"), "info", 4200);
+    }
   } catch {
     showToast(t("toastAdvancedSaveFail"), "error", 2200);
   }
@@ -382,7 +482,7 @@ if (APP_RUNTIME === "saas") {
           <div style="display:flex; justify-content:space-between; align-items:center; gap:0.6rem; flex-wrap:wrap;">
             <div>
               <strong>${escapeHtml(row.band_name || row.band_key)}</strong>
-              <div style="font-size:0.77rem; color:var(--muted);">${escapeHtml(row.band_key)} · ${escapeHtml(dateRange)} · ${row.seats} seats</div>
+              <div style="font-size:0.77rem; color:var(--muted);">${escapeHtml(row.band_key)} · ${escapeHtml(dateRange)} · ${row.seats} ${t("settingsGrantSeatsUnit")}</div>
               <div style="font-size:0.74rem; color:${row.is_active_now ? "#8bf3b5" : "var(--muted)"};">${isOn}${row.contact_email ? ` · ${escapeHtml(row.contact_email)}` : ""}</div>
               ${row.note ? `<div style="font-size:0.74rem; color:var(--muted); margin-top:0.3rem;">${escapeHtml(row.note)}</div>` : ""}
             </div>
@@ -509,4 +609,8 @@ void fetchJson<{ settings_acl?: Partial<SettingsAcl> }>(API_RUNTIME_FEATURES, { 
     applyAdvancedAclUi();
   });
 
+  const midiContainer = document.getElementById("settings-midi-container");
+  if (midiContainer) {
+    import("../utils/midi-mapper").then(m => m.renderMidiSettings(midiContainer));
+  }
 }

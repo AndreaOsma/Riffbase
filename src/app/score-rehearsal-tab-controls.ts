@@ -5,14 +5,13 @@
 import { t } from "../i18n";
 import { showToast } from "../utils/toast";
 import type { RehearsalPrefs } from "../types/studio";
-import type { TabInstrument } from "../musicxml/tabs";
-import { buildTabFromXml } from "../musicxml/tabs";
+import { buildTabDataFromXml, buildTabFromXml, type TabInstrument } from "../musicxml";
+import { isTabCanvasJson, type TabEditorCanvas } from "../osmd/TabEditorCanvas";
 import {
   chordShapeForInstrument,
   expandTabMatrixToStep,
   parseTabMatrix,
   serializeTabMatrix,
-  TAB_STEPS_PER_MEASURE,
 } from "../utils/tab-matrix";
 import {
   defaultPresetForInstrument,
@@ -22,16 +21,19 @@ import {
 } from "../utils/instrument-sim";
 import { readRehearsalPrefs, writeRehearsalPrefs } from "../utils/rehearsal-prefs";
 import { renderTabPreviewGrid } from "../utils/tab-preview-grid";
+import {
+  playCanvasTabViaAlphaTab,
+  stopCanvasTabPlayback,
+} from "./notation-view";
+import { updateTabStudioChrome } from "./tab-studio-ui";
+import { enrichTabSimSettings, refreshToneSimSelect } from "./tone-sim-bridge";
 import { RS } from "./rehearsal-state";
 import {
-  refreshNotationCursorUi,
-  persistScore,
   resolveTabSimPreset,
   setScoreDirtyState,
   setTabStatus,
   startTabSimulation,
   stopTabSimulation,
-  syncTeleprompterActiveSectionFromTabStep,
 } from "./rehearsal-session";
 
 export type ScoreRehearsalTabControlRefs = {
@@ -42,7 +44,9 @@ export type ScoreRehearsalTabControlRefs = {
   tabPalette: HTMLDivElement | null;
   tabChordRoot: HTMLSelectElement | null;
   tabChordQuality: HTMLSelectElement | null;
-  notationSimulateBtn: HTMLButtonElement | null;
+  tabSimulateBtn: HTMLButtonElement | null;
+  tabSimulateCursorBtn: HTMLButtonElement | null;
+  scoreSimulateBtn: HTMLButtonElement | null;
   tabExportWavBtn: HTMLButtonElement | null;
   tabPresetSelect: HTMLSelectElement | null;
   tabSwingInput: HTMLInputElement | null;
@@ -57,13 +61,16 @@ export type ScoreRehearsalTabControlRefs = {
 /** TAB editor, chord palette, conversion, simulation, WAV export. */
 export function registerScoreRehearsalTabControls(refs: ScoreRehearsalTabControlRefs): void {
   const {
+    songSelect,
     tabEditor,
     tabInstrument,
     tabStepInput,
     tabPalette,
     tabChordRoot,
     tabChordQuality,
-    notationSimulateBtn,
+    tabSimulateBtn,
+    tabSimulateCursorBtn,
+    scoreSimulateBtn,
     tabExportWavBtn,
     tabPresetSelect,
     tabSwingInput,
@@ -76,12 +83,9 @@ export function registerScoreRehearsalTabControls(refs: ScoreRehearsalTabControl
   } = refs;
 
   const tabPreviewHost = document.getElementById("tab-preview-grid");
-  const tabKeyboardVisual = document.getElementById("tab-keyboard-visual") as HTMLDivElement | null;
-  const tabSectionSelect = document.getElementById("tab-section-select") as HTMLSelectElement | null;
-  const TAB_PAGE_SIZE = 64;
+  const TAB_PREVIEW_MAX = 240;
 
   let tabCursorStep = 0;
-  let tabPageIndex = 0;
   const tabUndoStack: string[] = [];
   const tabRedoStack: string[] = [];
   let tabLoopEnabled = false;
@@ -107,99 +111,22 @@ export function registerScoreRehearsalTabControls(refs: ScoreRehearsalTabControl
   };
   const readTabInstrument = (): TabInstrument => {
     const raw = String(tabInstrument?.value || "guitar");
-    if (raw === "bass" || raw === "drums" || raw === "keyboard") return raw;
+    if (raw === "bass" || raw === "drums") return raw;
     return "guitar";
-  };
-  const keyboardLaneToMidi: Record<string, number> = { C5: 72, A4: 69, F4: 65, C4: 60 };
-  const isBlackKey = (midi: number): boolean => [1, 3, 6, 8, 10].includes(((midi % 12) + 12) % 12);
-  const noteName = (midi: number): string => {
-    const names = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
-    const idx = ((midi % 12) + 12) % 12;
-    const octave = Math.floor(midi / 12) - 1;
-    return `${names[idx]}${octave}`;
-  };
-  const renderKeyboardVisual = (active: Set<number>) => {
-    if (!tabKeyboardVisual) return;
-    const instrument = readTabInstrument();
-    if (instrument !== "keyboard") {
-      tabKeyboardVisual.style.display = "none";
-      tabKeyboardVisual.innerHTML = "";
-      return;
-    }
-    tabKeyboardVisual.style.display = "";
-    const startMidi = 48;
-    const total = 29; // C3..E5
-    const keys = Array.from({ length: total }, (_, i) => startMidi + i).map((midi) => {
-      const black = isBlackKey(midi);
-      const pressed = active.has(midi);
-      const cls = `tab-piano-key ${black ? "tab-piano-key--black" : "tab-piano-key--white"}${pressed ? " tab-piano-key--active" : ""}`;
-      const label = noteName(midi);
-      return `<div class="${cls}" data-midi="${midi}" title="MIDI ${midi}">${label}</div>`;
-    }).join("");
-    tabKeyboardVisual.innerHTML = `<div class="tab-piano">${keys}</div>`;
-  };
-  const keyboardMidisForStep = (step: number): Set<number> => {
-    const active = new Set<number>();
-    if (!tabEditor) return active;
-    const matrix = parseTabMatrix(tabEditor.value, readTabInstrument());
-    if (readTabInstrument() !== "keyboard") return active;
-    matrix.order.forEach((lane) => {
-      const base = keyboardLaneToMidi[lane];
-      if (!Number.isFinite(base)) return;
-      const tok = String((matrix.rows.get(lane) || [])[step] || "-").trim();
-      if (!/^\d+$/.test(tok)) return;
-      const offset = Number.parseInt(tok, 10);
-      if (!Number.isFinite(offset) || offset < 0 || offset > 24) return;
-      active.add(base + offset);
-    });
-    return active;
   };
   const syncTabPreview = () => {
     if (!tabPreviewHost || !tabEditor) return;
-    const startCol = Math.max(0, tabPageIndex * TAB_PAGE_SIZE);
-    const localActive = tabCursorStep >= startCol && tabCursorStep < (startCol + TAB_PAGE_SIZE)
-      ? (tabCursorStep - startCol)
-      : -1;
+    if (isTabCanvasJson(tabEditor.value) || RS.tabCanvasEditor) return;
     tabPreviewHost.innerHTML = renderTabPreviewGrid(tabEditor.value, {
-      maxSteps: TAB_PAGE_SIZE,
-      startCol,
-      activeCol: localActive >= 0 ? localActive : undefined,
-      truncateHint: t("tabPreviewTruncated", { n: TAB_PAGE_SIZE }),
-      editable: true,
+      maxSteps: TAB_PREVIEW_MAX,
+      activeCol: tabCursorStep,
+      truncateHint: t("tabPreviewTruncated", { n: TAB_PREVIEW_MAX }),
     });
-    const matrix = parseTabMatrix(tabEditor.value, readTabInstrument());
-    const pageTotal = Math.max(1, Math.ceil(Math.max(1, matrix.length) / TAB_PAGE_SIZE));
-    const pageBadge = document.getElementById("tab-page-inline");
-    const prevBtn = document.getElementById("btn-tab-prev-page") as HTMLButtonElement | null;
-    const nextBtn = document.getElementById("btn-tab-next-page") as HTMLButtonElement | null;
-    tabPageIndex = Math.max(0, Math.min(pageTotal - 1, tabPageIndex));
-    if (pageBadge) pageBadge.textContent = t("scorePageLabel", { current: tabPageIndex + 1, total: pageTotal });
-    if (prevBtn) prevBtn.disabled = tabPageIndex <= 0;
-    if (nextBtn) nextBtn.disabled = tabPageIndex >= (pageTotal - 1);
-    renderKeyboardVisual(keyboardMidisForStep(tabCursorStep));
-  };
-  const syncTeleprompterTab = () => {
-    if (!tabEditor || !tabInstrument) return;
-    RS.teleprompterTab = tabEditor.value || "";
-    RS.teleprompterTabTitle = `${t("scorePanelTab")} · ${tabInstrument.value.toUpperCase()}`;
-    RS.teleprompterController?.update({ tabText: RS.teleprompterTab, tabTitle: RS.teleprompterTabTitle });
   };
 
   const syncTabCursorInput = () => {
-    RS.tabCursorStep = Math.max(0, tabCursorStep);
-    syncTeleprompterActiveSectionFromTabStep(RS.tabCursorStep);
     if (tabStepInput) tabStepInput.value = String(tabCursorStep + 1);
     syncTabPreview();
-    refreshNotationCursorUi();
-  };
-  const sectionStepRange = (): { start: number; end: number; key: string } | null => {
-    if (!tabSectionSelect?.value) return null;
-    const idx = Number.parseInt(tabSectionSelect.value, 10);
-    if (!Number.isFinite(idx) || idx < 0 || idx >= RS.rehearsalSections.length) return null;
-    const sec = RS.rehearsalSections[idx];
-    const start = Math.max(0, (sec.startMeasure - 1) * TAB_STEPS_PER_MEASURE);
-    const end = Math.max(start, sec.endMeasure * TAB_STEPS_PER_MEASURE - 1);
-    return { start, end, key: sec.label };
   };
   const readTabSimSettings = (startStepRaw?: number): InstrumentSimSettings => {
     const matrix = parseTabMatrix(tabEditor?.value || "", readTabInstrument());
@@ -246,14 +173,13 @@ export function registerScoreRehearsalTabControls(refs: ScoreRehearsalTabControl
   const applyTabText = (next: string, options?: { setCursor?: boolean; status?: string }) => {
     if (!tabEditor) return;
     tabEditor.value = next;
+    (RS.tabCanvasEditor as any)?.loadFromTextarea();
     if (options?.setCursor) {
       const matrix = parseTabMatrix(next, readTabInstrument());
       tabCursorStep = Math.min(Math.max(0, tabCursorStep), Math.max(0, matrix.length - 1));
-      tabPageIndex = Math.floor(tabCursorStep / TAB_PAGE_SIZE);
     }
     syncTabCursorInput();
     if (options?.status) setTabStatus(options.status);
-    setScoreDirtyState(true);
   };
   const renderChordPalette = () => {
     if (!tabPalette || !tabInstrument) return;
@@ -271,6 +197,15 @@ export function registerScoreRehearsalTabControls(refs: ScoreRehearsalTabControl
     tabPalette.querySelectorAll(".tab-chord-btn").forEach((btn) => btn.addEventListener("click", () => {
       const chord = (btn as HTMLButtonElement).dataset.chord || "";
       if (!tabEditor || !chord) return;
+      const canvas = RS.tabCanvasEditor as TabEditorCanvas | null;
+      if (canvas && isTabCanvasJson(tabEditor.value)) {
+        if (canvas.insertChord(chord)) {
+          setTabStatus(t("tabChordInserted", { chord }));
+        } else {
+          showToast(t("toastChordNoVoicing", { chord }), "error", 1800);
+        }
+        return;
+      }
       const shape = chordShapeForInstrument(instrument, chord);
       if (!shape) {
         showToast(t("toastChordNoVoicing", { chord }), "error", 1800);
@@ -302,43 +237,34 @@ export function registerScoreRehearsalTabControls(refs: ScoreRehearsalTabControl
     tabPresetSelect.value = resolveTabSimPreset(readTabInstrument(), tabPrefs);
   }
   renderTabPresetOptions();
+  refreshToneSimSelect(readTabInstrument());
+  document.getElementById("tab-sim-tone-asset")?.addEventListener("change", () => {
+    RS.selectedToneAssetId = (document.getElementById("tab-sim-tone-asset") as HTMLSelectElement)?.value || "";
+  });
   renderChordPalette();
   tabInstrument?.addEventListener("change", () => {
     renderChordPalette();
     renderTabPresetOptions();
+    refreshToneSimSelect(readTabInstrument());
     if (!tabEditor) return;
+    if (isTabCanvasJson(tabEditor.value)) return; // canvas editor handles instrument change itself
     const normalized = parseTabMatrix(tabEditor.value, readTabInstrument());
     applyTabText(serializeTabMatrix(normalized), { setCursor: true, status: t("tabStatusInstrumentUpdated") });
     pushTabUndo(tabEditor.value);
     tabRedoStack.length = 0;
-    syncTeleprompterTab();
-    renderKeyboardVisual(keyboardMidisForStep(tabCursorStep));
   });
   tabStepInput?.addEventListener("change", () => {
     const parsed = Number.parseInt(tabStepInput.value || "", 10);
     tabCursorStep = Number.isFinite(parsed) ? Math.max(0, parsed - 1) : 0;
-    tabPageIndex = Math.floor(tabCursorStep / TAB_PAGE_SIZE);
     syncTabCursorInput();
   });
   document.getElementById("btn-tab-step-prev")?.addEventListener("click", () => {
     tabCursorStep = Math.max(0, tabCursorStep - 1);
-    tabPageIndex = Math.floor(tabCursorStep / TAB_PAGE_SIZE);
     syncTabCursorInput();
   });
   document.getElementById("btn-tab-step-next")?.addEventListener("click", () => {
     tabCursorStep += 1;
-    tabPageIndex = Math.floor(tabCursorStep / TAB_PAGE_SIZE);
     syncTabCursorInput();
-  });
-  document.getElementById("btn-tab-prev-page")?.addEventListener("click", () => {
-    tabPageIndex = Math.max(0, tabPageIndex - 1);
-    syncTabPreview();
-  });
-  document.getElementById("btn-tab-next-page")?.addEventListener("click", () => {
-    const matrix = parseTabMatrix(tabEditor?.value || "", readTabInstrument());
-    const pageTotal = Math.max(1, Math.ceil(Math.max(1, matrix.length) / TAB_PAGE_SIZE));
-    tabPageIndex = Math.min(pageTotal - 1, tabPageIndex + 1);
-    syncTabPreview();
   });
   document.getElementById("btn-tab-clear-step")?.addEventListener("click", () => {
     if (!tabEditor) return;
@@ -396,53 +322,10 @@ export function registerScoreRehearsalTabControls(refs: ScoreRehearsalTabControl
     tabLoopToggleBtn.textContent = tabLoopEnabled ? t("tabLoopToggleOn") : t("tabLoopToggleOff");
   });
   document.getElementById("btn-tab-reset-cursor")?.addEventListener("click", () => {
-    if (RS.tabSimPlaying) stopTabSimulation(notationSimulateBtn, t("tabSimStopped"));
+    if (RS.tabSimPlaying) stopTabSimulation(tabSimulateBtn || tabSimulateCursorBtn, t("tabSimStopped"));
     tabCursorStep = 0;
     syncTabCursorInput();
     setTabStatus(t("tabStatusCursorStep1"));
-  });
-  document.getElementById("btn-tab-apply-section")?.addEventListener("click", () => {
-    const range = sectionStepRange();
-    if (!range) return;
-    tabCursorStep = range.start;
-    tabPageIndex = Math.floor(tabCursorStep / TAB_PAGE_SIZE);
-    syncTabCursorInput();
-    const snap = RS.tabSections[range.key];
-    if (!snap?.tab_text || !tabEditor) return;
-    const base = parseTabMatrix(tabEditor.value || "", readTabInstrument());
-    const chunk = parseTabMatrix(snap.tab_text, readTabInstrument());
-    expandTabMatrixToStep(base, range.end);
-    base.order.forEach((lane) => {
-      const row = base.rows.get(lane) || [];
-      const secRow = chunk.rows.get(lane) || [];
-      for (let i = 0; i < (range.end - range.start + 1); i += 1) {
-        row[range.start + i] = secRow[i] || "-";
-      }
-      base.rows.set(lane, row);
-    });
-    tabEditor.value = serializeTabMatrix(base);
-    syncTabPreview();
-    setTabStatus(`${t("scoreJump")} ${range.key}`);
-    setScoreDirtyState(true);
-  });
-  document.getElementById("btn-tab-save-section")?.addEventListener("click", async () => {
-    const range = sectionStepRange();
-    if (!range || !tabEditor) return;
-    const matrix = parseTabMatrix(tabEditor.value, readTabInstrument());
-    const clip = {
-      order: [...matrix.order],
-      rows: new Map<string, string[]>(),
-      length: 0,
-    };
-    matrix.order.forEach((lane) => {
-      const row = matrix.rows.get(lane) || [];
-      const sec = row.slice(range.start, range.end + 1);
-      clip.rows.set(lane, sec.length ? sec : ["-"]);
-      clip.length = Math.max(clip.length, sec.length);
-    });
-    RS.tabSections[range.key] = { tab_text: serializeTabMatrix(clip), updated_at: new Date().toISOString() };
-    await persistScore(true);
-    setTabStatus(`${t("scoreSave")} ${range.key}`);
   });
   document.getElementById("btn-tab-insert-custom-chord")?.addEventListener("click", () => {
     const root = String(tabChordRoot?.value || "").trim();
@@ -459,129 +342,15 @@ export function registerScoreRehearsalTabControls(refs: ScoreRehearsalTabControl
     pushTabUndo(tabEditor.value);
     tabRedoStack.length = 0;
     syncTabPreview();
-    syncTeleprompterTab();
-    setScoreDirtyState(true);
-  });
-  tabPreviewHost?.addEventListener("click", (ev: Event) => {
-    if (!tabEditor) return;
-    const target = ev.target as HTMLElement | null;
-    const cell = target?.closest(".tab-grid__cell") as HTMLElement | null;
-    if (!cell) return;
-    const lane = String(cell.dataset.lane || "").trim().toUpperCase();
-    const col = Number.parseInt(String(cell.dataset.col || ""), 10);
-    if (!lane || !Number.isFinite(col) || col < 0) return;
-    const instrument = readTabInstrument();
-    const before = tabEditor.value;
-    pushTabUndo(before);
-    tabRedoStack.length = 0;
-    const matrix = parseTabMatrix(before, instrument);
-    expandTabMatrixToStep(matrix, col);
-    const row = matrix.rows.get(lane);
-    if (!row) return;
-    const current = String(row[col] || "-").trim().toLowerCase();
-    let next = "-";
-    if (instrument === "drums") {
-      if (current === "-") next = "x";
-      else if (current === "x") next = "o";
-      else next = "-";
-    } else {
-      if (current === "-") next = "0";
-      else if (/^\d+$/.test(current)) {
-        const n = Number.parseInt(current, 10);
-        next = n >= 24 ? "-" : String(n + 1);
-      } else {
-        next = "0";
-      }
-    }
-    row[col] = next;
-    matrix.rows.set(lane, row);
-    tabEditor.value = serializeTabMatrix(matrix);
-    tabCursorStep = col;
-      tabPageIndex = Math.floor(tabCursorStep / TAB_PAGE_SIZE);
-    syncTabCursorInput();
-    setTabStatus(t("tabStatusInstrumentUpdated"));
-    syncTeleprompterTab();
-    setScoreDirtyState(true);
-  });
-  tabPreviewHost?.addEventListener("focusout", (ev: FocusEvent) => {
-    if (!tabEditor) return;
-    const target = ev.target as HTMLElement | null;
-    const cell = target?.closest(".tab-grid__cell") as HTMLElement | null;
-    if (!cell) return;
-    const lane = String(cell.dataset.lane || "").trim().toUpperCase();
-    const col = Number.parseInt(String(cell.dataset.col || ""), 10);
-    if (!lane || !Number.isFinite(col) || col < 0) return;
-    const instrument = readTabInstrument();
-    const raw = (cell.textContent || "").trim();
-    let next = "-";
-    if (instrument === "drums") {
-      const low = raw.toLowerCase();
-      next = low === "x" || low === "o" || low === "*" ? low : "-";
-    } else {
-      if (/^\d{1,2}$/.test(raw)) {
-        const n = Number.parseInt(raw, 10);
-        next = Number.isFinite(n) && n >= 0 && n <= 24 ? String(n) : "-";
-      } else if (raw === "-") {
-        next = "-";
-      }
-    }
-    const before = tabEditor.value;
-    const matrix = parseTabMatrix(before, instrument);
-    expandTabMatrixToStep(matrix, col);
-    const row = matrix.rows.get(lane);
-    if (!row) return;
-    row[col] = next;
-    matrix.rows.set(lane, row);
-    tabEditor.value = serializeTabMatrix(matrix);
-    tabCursorStep = col;
-    tabPageIndex = Math.floor(tabCursorStep / TAB_PAGE_SIZE);
-    syncTabCursorInput();
-    syncTeleprompterTab();
-    setScoreDirtyState(true);
-  });
-  tabPreviewHost?.addEventListener("keydown", (ev: KeyboardEvent) => {
-    if (!tabPreviewHost) return;
-    const target = ev.target as HTMLElement | null;
-    const cell = target?.closest(".tab-grid__cell") as HTMLElement | null;
-    if (!cell) return;
-    if (ev.key !== "Tab" && ev.key !== "Enter") return;
-    ev.preventDefault();
-
-    const lane = String(cell.dataset.lane || "").trim().toUpperCase();
-    const col = Number.parseInt(String(cell.dataset.col || ""), 10);
-    if (!lane || !Number.isFinite(col)) return;
-
-    const delta = ev.shiftKey ? -1 : 1;
-    const nextCol = Math.max(0, col + delta);
-    tabCursorStep = nextCol;
-    tabPageIndex = Math.floor(tabCursorStep / TAB_PAGE_SIZE);
-    syncTabCursorInput();
-
-    requestAnimationFrame(() => {
-      const nextCell = tabPreviewHost.querySelector(
-        `.tab-grid__cell[data-lane="${lane}"][data-col="${nextCol}"]`,
-      ) as HTMLElement | null;
-      if (!nextCell) return;
-      nextCell.focus();
-      const sel = window.getSelection();
-      if (!sel) return;
-      const range = document.createRange();
-      range.selectNodeContents(nextCell);
-      range.collapse(false);
-      sel.removeAllRanges();
-      sel.addRange(range);
-    });
   });
   tabEditor?.addEventListener("keydown", (ev) => {
     if (ev.key === "ArrowLeft" && ev.altKey) {
       ev.preventDefault();
       tabCursorStep = Math.max(0, tabCursorStep - 1);
-      tabPageIndex = Math.floor(tabCursorStep / TAB_PAGE_SIZE);
       syncTabCursorInput();
     } else if (ev.key === "ArrowRight" && ev.altKey) {
       ev.preventDefault();
       tabCursorStep += 1;
-      tabPageIndex = Math.floor(tabCursorStep / TAB_PAGE_SIZE);
       syncTabCursorInput();
     } else if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "z") {
       ev.preventDefault();
@@ -593,18 +362,15 @@ export function registerScoreRehearsalTabControls(refs: ScoreRehearsalTabControl
   });
   document.getElementById("btn-tab-template")?.addEventListener("click", () => {
     if (!tabEditor || !tabInstrument) return;
+    const useCanvas = Boolean(RS.tabCanvasEditor) || isTabCanvasJson(tabEditor.value);
+    let template = "";
     if (tabInstrument.value === "bass") {
-      tabEditor.value = `G| - - - - - - - -
+      template = `G| - - - - - - - -
 D| - - - - - - - -
 A| 0 - 3 - 5 - 3 -
 E| - - - - - - - -`;
-    } else if (tabInstrument.value === "keyboard") {
-      tabEditor.value = `C5| 0 - 2 - 4 - 2 -
-A4| - - - - - - - -
-F4| - - 0 - - - 0 -
-C4| 0 - - - 0 - - -`;
     } else if (tabInstrument.value === "drums") {
-      tabEditor.value = `HH| x x x x x x x x
+      template = `HH| x x x x x x x x
 SD| - - x - - - x -
 BD| o - - - o - - -
 LT| - - - o - - - -
@@ -612,70 +378,127 @@ HT| - - - - - o - -
 FT| - - - - - - - o
 CR| - - - - - - - -`;
     } else {
-      tabEditor.value = `E| 0 - 2 - 3 - 2 -
+      template = `E| 0 - 2 - 3 - 2 -
 B| - - - - - - - -
 G| - - - - - - - -
 D| - - - - - - - -
 A| - - - - - - - -
 E| - - - - - - - -`;
     }
+    tabEditor.value = template;
+    if (useCanvas) {
+      const inst = tabInstrument.value === "bass" ? "bass" : "guitar";
+      (RS.tabCanvasEditor as TabEditorCanvas | null)?.setInstrument(inst);
+      (RS.tabCanvasEditor as TabEditorCanvas | null)?.loadFromTextarea();
+    }
     tabCursorStep = 0;
-    tabPageIndex = 0;
     syncTabCursorInput();
     pushTabUndo(tabEditor.value);
     tabRedoStack.length = 0;
     setTabStatus(t("tabStatusTemplateLoaded"));
-    setScoreDirtyState(true);
   });
-  notationSimulateBtn?.addEventListener("click", () => {
+  const playCanvasOrLegacySim = async (btn: HTMLButtonElement | null, fromCursor = false): Promise<void> => {
     if (!tabEditor) return;
-    if (RS.tabSimPlaying) {
-      stopTabSimulation(notationSimulateBtn, t("tabSimStopped"));
-      notationSimulateBtn.textContent = "▶";
+    if (isTabCanvasJson(tabEditor.value)) {
+      if (RS.tabSimPlaying) {
+        stopCanvasTabPlayback();
+        RS.tabSimPlaying = false;
+        if (btn) btn.textContent = `▶ ${t("scoreTabPlay")}`;
+        setTabStatus(t("tabSimStopped"));
+        return;
+      }
+      setTabStatus(t("scoreTabPlay"));
+      showToast(t("scoreTabPlay"), "info", 1200);
+      const ok = await playCanvasTabViaAlphaTab();
+      if (!ok) {
+        showToast(t("toastNoTabSim"), "error", 1600);
+        setTabStatus(t("tabStatusNoSimData"));
+        return;
+      }
+      RS.tabSimPlaying = true;
+      if (btn) btn.textContent = "⏹";
       return;
     }
-    let raw = tabEditor.value;
-    let instrument = readTabInstrument();
-    if (RS.notationViewMode === "score") {
-      if (!RS.currentScoreXml.trim()) {
-        showToast(t("toastNoScoreSim"), "error", 1800);
-        return;
-      }
-      try {
-        const out = buildTabFromXml(RS.currentScoreXml, instrument);
-        raw = out.tabText;
-        instrument = out.instrument;
-        if (tabInstrument?.value === "keyboard") instrument = "keyboard" as TabInstrument;
-        tabEditor.value = raw;
-        if (tabInstrument) tabInstrument.value = instrument;
-        renderTabPresetOptions();
-      } catch (err) {
-        showToast(String(err), "error", 2200);
-        return;
-      }
+    if (RS.tabSimPlaying) {
+      stopTabSimulation(btn, t("tabSimStopped"));
+      return;
     }
-    const started = startTabSimulation(
-      raw,
-      instrument,
+    const instrument = readTabInstrument();
+    const settings = await enrichTabSimSettings(
       {
-        ...readTabSimSettings(0),
+        ...readTabSimSettings(fromCursor ? tabCursorStep : 0),
         onStep: (step) => {
           tabCursorStep = step;
           syncTabCursorInput();
-        }
+        },
       },
-      notationSimulateBtn,
+      instrument,
     );
+    const started = await startTabSimulation(tabEditor.value, instrument, settings, btn);
     if (!started) {
       showToast(t("toastNoTabSim"), "error", 1600);
       setTabStatus(t("tabStatusNoSimData"));
-      notationSimulateBtn.textContent = "▶";
+    }
+  };
+
+  tabSimulateBtn?.addEventListener("click", () => {
+    if (!tabEditor) return;
+    void playCanvasOrLegacySim(tabSimulateBtn, false);
+  });
+  tabSimulateCursorBtn?.addEventListener("click", () => {
+    if (!tabEditor) return;
+    void playCanvasOrLegacySim(tabSimulateBtn || tabSimulateCursorBtn, true);
+  });
+  scoreSimulateBtn?.addEventListener("click", async () => {
+    if (!RS.currentScoreXml.trim()) {
+      showToast(t("toastNoScoreSim"), "error", 1800);
       return;
     }
-    notationSimulateBtn.textContent = "■";
+    if (!tabEditor) return;
+    try {
+      const pref = readTabInstrument();
+      if (RS.tabCanvasEditor || isTabCanvasJson(tabEditor.value)) {
+        const { instrument, data } = buildTabDataFromXml(RS.currentScoreXml, pref);
+        tabEditor.value = JSON.stringify(data);
+        if (tabInstrument) tabInstrument.value = instrument.startsWith("bass") ? "bass" : "guitar";
+        (RS.tabCanvasEditor as TabEditorCanvas | null)?.setInstrument(instrument);
+        (RS.tabCanvasEditor as TabEditorCanvas | null)?.loadFromTextarea();
+        void playCanvasOrLegacySim(tabSimulateBtn || scoreSimulateBtn, false);
+        return;
+      }
+      const out = buildTabFromXml(RS.currentScoreXml, pref);
+      tabEditor.value = out.tabText;
+      if (tabInstrument) tabInstrument.value = out.instrument;
+      renderTabPresetOptions();
+      refreshToneSimSelect(out.instrument);
+      const scoreSettings = await enrichTabSimSettings(
+        {
+          ...readTabSimSettings(0),
+          onStep: (step) => {
+            tabCursorStep = step;
+            syncTabCursorInput();
+          },
+        },
+        out.instrument,
+      );
+      const started = await startTabSimulation(
+        out.tabText,
+        out.instrument,
+        scoreSettings,
+        tabSimulateBtn || scoreSimulateBtn,
+      );
+      if (!started) showToast(t("toastScoreSimFail"), "error", 1800);
+    } catch (err) {
+      showToast(String(err), "error", 2200);
+    }
   });
   tabExportWavBtn?.addEventListener("click", () => {
     if (!tabEditor) return;
+    if (isTabCanvasJson(tabEditor.value)) {
+      showToast(t("toastWavGenerating"), "info", 1200);
+      void playCanvasTabViaAlphaTab();
+      return;
+    }
     const raw = tabEditor.value;
     const inst = readTabInstrument();
     const settings = readTabSimSettings(tabCursorStep);

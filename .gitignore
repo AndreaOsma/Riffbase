@@ -1,16 +1,87 @@
-# Build & Cache
+# --- Dependencies & build output ---
 node_modules/
 dist/
 .vite/
+coverage/
+*.log
 .DS_Store
+scripts/local/
 
-# Python
-**/__pycache__/
+# --- Python (Riffbase API) ---
+__pycache__/
 *.py[cod]
+*$py.class
+.Python
+*.sqlite-journal
+*.db
+!**/samples/**
 .venv/
-.pytest_cache/
+venv/
+env/
+backend/.venv/
 
-# Local Config
+# --- Environment files (never commit real secrets) ---
 .env
-.env.*.local
-branding.py
+.env.*
+!.env.example
+deploy/.env
+
+# --- SaaS: env files, overrides, and secrets (kept separate from self-hosted) ---
+.env.saas
+.env.saas.*
+.env.*.saas
+.env.riffbase
+.env.riffbase.*
+.env.production.saas
+.env.staging.saas
+.env.local.saas
+
+# Compose / deploy overrides used only for SaaS
+docker-compose.saas.yml
+docker-compose.*.saas.yml
+docker-compose.override.saas.yml
+**/docker-compose.saas*.yml
+deploy/overrides/
+
+# Typical local-only folders for keys, billing, and SaaS experiments
+secrets.saas/
+.saas-secrets/
+saas-local/
+.riffbase-local/
+
+# Billing / portal (local integration artifacts)
+.stripe/
+stripe-cli*.log
+**/stripe-webhook*.json
+
+# --- Tools / IDE ---
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+*.swo
+
+# --- Native / Capacitor (generate locally) ---
+ios/
+
+# --- Personal / local notes ---
+To-Do.md
+
+# --- Tool & test caches ---
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+.coverage
+htmlcov/
+*.cover
+.eslintcache
+.turbo/
+
+# --- Windows ---
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# --- Editor local history ---
+.history/

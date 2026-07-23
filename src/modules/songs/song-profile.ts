@@ -2,52 +2,85 @@
  * Song profile controller: save fields, gallery, recordings, relations, history.
  */
 
-import { API_SONGS, BAND_NAME } from "../../config";
+import { API_SONGS, API_MEMBERS, API_GOOGLE_DRIVE_CONNECT, API_GOOGLE_DRIVE_LINK, API_GOOGLE_DRIVE_PLAY } from "../../config";
 import { t } from "../../i18n";
 import { fetchJson, fetchOk } from "../../utils/http";
-import { transposeKeyLabel, transposeTextChords } from "../../utils/music";
+
+import { lyricsHistoryEntryDisplay } from "../../utils/lyrics-history";
 import { escapeHtml } from "../../utils/sanitize";
-import { isYoutubeUrl } from "../../utils/youtube-player";
 import { openStudioTeleprompter } from "../../utils/studio-teleprompter";
-import { confirmAction, createSaveStatusController, promptTextAction, promptTrackAction } from "../../utils/ui";
+import { confirmAction, createSaveStatusController, promptTextAction } from "../../utils/ui";
 import { API_RELATIONS, MAX_AUDIO_UPLOAD_BYTES, MAX_IMAGE_UPLOAD_BYTES } from "./constants";
 import { getBestAudioUrl } from "./helpers";
 import { buildSongProfileHtml } from "./song-profile-markup";
-import { createArrangement, createArrangementTrack, listArrangementTracks, listSongArrangements } from "../../services/arrangements";
+import {
+  mountRegistrationAuthorsEditor,
+  openRegistrationPackageModal,
+  parseRegistrationAuthors,
+  readAuthorsFromEditor,
+  type RegistrationAuthor,
+} from "./song-registration-package";
+import { AudioRecorder } from "../../utils/audio-recorder";
+import { formatLyricsForTeleprompter } from "../../app/rehearsal-format";
+import { loadProfileLyricsSections } from "../../utils/lyrics-timeline";
+import { buildAndSaveSongOfflineBundle, hasSongOfflineBundle } from "../../utils/song-offline-cache";
+import type { GearNotes, LyricsSection, PlayGlobalAudio, RecordingRow, ShowToast, SongHistoryRow, SongImage } from "../../types/api";
+import type { SongRow } from "./types";
+import { mountToneBridgePanel } from "./tone-bridge";
+import type { ToneAssetRow } from "../../types/tone-assets";
 
-/**
- * Song detail / edit view (lyrics, score, TAB, media, licensing).
- */
-export const renderSongProfile = (container: HTMLElement, sid_param: string, showToast: Function, playGlobalAudio: Function, hideScoresModule = false) => {
-  let currentLyrics: any[] = [], saveTimeout: any = null, gearTimeout: any = null, bpmTimeout: any = null, durationTimeout: any = null, presetTimeout: any = null;
-  const HISTORY_PAGE_SIZE = 10;
-  let historyRows: any[] = [];
-  let historyPage = 0;
-  let profileArrangements: Array<{ id: number; name: string; is_default: number }> = [];
-  let profileTracks: Array<{ id: number; instrument: string; slot_index: number; display_name?: string | null }> = [];
-  let currentSongSnapshot: any = null;
-  const recordingTypeLabel = (raw: unknown): string => {
-    const v = String(raw || "take").trim().toLowerCase();
-    if (v === "master") return "Master";
-    if (v === "reference") return "Reference";
-    if (v === "rehearsal") return "Rehearsal";
-    return "Take";
+/** Legacy header mini-cover (removed from markup; hide if an old bundle still injects it). */
+function stripLegacySongProfileCover(root: ParentNode = document): void {
+  root.querySelectorAll("#song-profile-cover-wrap").forEach((el) => el.remove());
+}
+
+function resolveRecordingPlayUrl(url: string): string {
+  if (url.startsWith("drive://")) {
+    return `${API_GOOGLE_DRIVE_PLAY}/${encodeURIComponent(url.slice(8))}`;
+  }
+  return url;
+}
+
+export const renderSongProfile = (container: HTMLElement, sid_param: string, showToast: ShowToast, playGlobalAudio: PlayGlobalAudio, hideScoresModule = false) => {
+  let currentLyrics: LyricsSection[] = [];
+  let bandMembers: Array<{ id: number; name: string }> = [];
+  let membersLoaded = false;
+  let saveTimeout: number | null = null;
+  let bpmTimeout: number | null = null;
+  let durationTimeout: number | null = null;
+  let presetTimeout: number | null = null;
+  let registrationSaveTimeout: number | null = null;
+  let disposeToneBridge: (() => void) | null = null;
+  let registrationAuthors: RegistrationAuthor[] = [];
+  let currentPrimaryImageId: number | null = null;
+  const recorder = new AudioRecorder();
+  const HISTORY_PAGE_SIZE = 5;
+  const RELATIONS_PAGE_SIZE = 5;
+  let currentSongSnapshot: SongRow | null = null;
+  let historyRowsCache: SongHistoryRow[] = [];
+  let historyPage = 1;
+  let currentHistorySongId = "";
+  let relationsCardsCache: string[] = [];
+  let relationsPage = 1;
+  let currentRelationsSongId = "";
+
+  const resolveSongCover = (song: SongRow): string => {
+    const direct = [song?.primary_image, song?.album_cover, song?.cover_url, song?.image_url];
+    for (const candidate of direct) {
+      const v = String(candidate || "").trim();
+      if (v) return v;
+    }
+    if (Array.isArray(song?.images)) {
+      for (const imgRow of song.images) {
+        const v = String(imgRow?.url || imgRow?.image_url || imgRow?.src || "").trim();
+        if (v) return v;
+      }
+    }
+    return "";
   };
-
+  
   container.innerHTML = buildSongProfileHtml(sid_param, hideScoresModule);
-
-  document.querySelectorAll<HTMLButtonElement>("[data-collapse-target]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const targetId = btn.dataset.collapseTarget || "";
-      const section = document.getElementById(targetId);
-      if (!section) return;
-      const panel = btn.closest(".panel") as HTMLElement | null;
-      const opening = section.style.display === "none";
-      section.style.display = opening ? "" : "none";
-      btn.textContent = opening ? t("songsHide") : t("songProfileShow");
-      if (panel) panel.classList.toggle("panel-collapsed", !opening);
-    });
-  });
+  stripLegacySongProfileCover();
 
   const getAuthor = (): string => {
     try {
@@ -59,280 +92,668 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
     } catch { return "member"; }
   };
 
+  const voiceClass = (voiceRaw: unknown): string => {
+    const voice = String(voiceRaw || "").trim().toLowerCase();
+    if (voice === "lead") return "lyrics-section--lead";
+    if (voice === "harm1") return "lyrics-section--harm1";
+    if (voice === "harm2") return "lyrics-section--harm2";
+    if (voice === "choir") return "lyrics-section--choir";
+    return "lyrics-section--all";
+  };
+
+  const hasMeaningfulLyrics = (rawLyrics: unknown): boolean => {
+    const parsed = loadProfileLyricsSections(rawLyrics);
+    if (parsed.length > 0) {
+      return parsed.some((sec: LyricsSection) => String(sec?.text || "").trim().length > 0);
+    }
+    return String(rawLyrics || "").trim().length > 10;
+  };
+
+  const hasMasterRecording = (recordings: unknown): boolean => {
+    if (!Array.isArray(recordings)) return false;
+    return recordings.some((row: RecordingRow) => {
+      const recordingType = String(row?.recording_type || "").trim().toLowerCase();
+      const label = String(row?.label || "").trim().toLowerCase();
+      const explicitMaster = Boolean(row?.is_master);
+      return explicitMaster || recordingType === "master" || /\bmaster\b/.test(label);
+    });
+  };
+
+  const isCoverSongType = (songType: unknown): boolean =>
+    String(songType || "").trim().toLowerCase() === "cover";
+
+  const getProfileRoot = (): HTMLElement | null =>
+    container.querySelector<HTMLElement>(".song-profile-page")
+    ?? (container.classList.contains("song-profile-page") ? container : null);
+
+  let detachedRegPackageBtn: HTMLButtonElement | null = null;
+  let stashedChecklistHtml = "";
+
+  const syncProfileRegistrationUi = (songType: unknown) => {
+    const hide = isCoverSongType(songType);
+    const root = getProfileRoot();
+    root?.classList.toggle("song-profile-page--cover", hide);
+
+    const progress = container.querySelector<HTMLElement>(".song-profile-progress");
+    const checklist = container.querySelector<HTMLElement>("#song-production-checklist");
+    const regBlock = container.querySelector<HTMLElement>(".song-registration-block");
+    const actions = container.querySelector<HTMLElement>(".song-profile-header__actions");
+
+    for (const el of [progress, regBlock]) {
+      if (!el) continue;
+      el.style.display = hide ? "none" : "";
+      if (hide) el.setAttribute("hidden", "");
+      else el.removeAttribute("hidden");
+    }
+
+    if (checklist) {
+      if (hide) {
+        if (!stashedChecklistHtml) stashedChecklistHtml = checklist.innerHTML;
+        checklist.innerHTML = "";
+        checklist.style.display = "none";
+        checklist.setAttribute("hidden", "");
+      } else {
+        if (stashedChecklistHtml) checklist.innerHTML = stashedChecklistHtml;
+        checklist.style.display = "";
+        checklist.removeAttribute("hidden");
+      }
+    }
+
+    const regBtn = container.querySelector<HTMLButtonElement>("#btn-download-registration-package");
+    if (hide) {
+      const btn = regBtn ?? detachedRegPackageBtn;
+      if (btn?.isConnected) {
+        detachedRegPackageBtn = btn;
+        btn.remove();
+      }
+    } else if (detachedRegPackageBtn && actions) {
+      const deleteBtn = container.querySelector("#btn-delete-song-profile");
+      if (deleteBtn) actions.insertBefore(detachedRegPackageBtn, deleteBtn);
+      else actions.appendChild(detachedRegPackageBtn);
+      detachedRegPackageBtn = null;
+    }
+  };
+
+  const setChecklistItem = (id: string, done: boolean, label: string) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = `${done ? "✓" : "•"} ${label}`;
+    el.style.color = done ? "var(--accent)" : "var(--muted)";
+    el.style.fontWeight = done ? "700" : "500";
+  };
+
   const saveStatus = createSaveStatusController(document.getElementById("save-status"));
-  const gearStatus = createSaveStatusController(document.getElementById("gear-save-status"));
   const presetStatus = createSaveStatusController(document.getElementById("preset-save-status"));
-  const queueLyricsPersist = () => {
-    if (saveTimeout) clearTimeout(saveTimeout);
+
+  const collapsedSections = new Set<string>();
+  const remoteCollapsePrefKey = `song-profile-collapsed-${sid_param}`.toLowerCase();
+  let persistRemoteTimer: number | null = null;
+  const collapseStorageKey = `song-profile-collapsed:${sid_param}`;
+  let hasStoredCollapsedState = false;
+  try {
+    const raw = sessionStorage.getItem(collapseStorageKey);
+    const parsed = raw ? JSON.parse(raw) : [];
+    if (Array.isArray(parsed)) {
+      hasStoredCollapsedState = raw !== null;
+      parsed.forEach((id) => {
+        const safeId = String(id || "").trim();
+        if (safeId) collapsedSections.add(safeId);
+      });
+    }
+  } catch {
+    // ignore storage parsing failures
+  }
+  if (!hasStoredCollapsedState) {
+    collapsedSections.add("song-section-gallery");
+    collapsedSections.add("song-section-config");
+    collapsedSections.add("song-section-relations");
+    collapsedSections.add("song-section-history");
+  }
+
+  const persistCollapsedSections = () => {
+    try {
+      sessionStorage.setItem(collapseStorageKey, JSON.stringify(Array.from(collapsedSections)));
+    } catch {
+      // ignore storage failures (private mode/full quota)
+    }
+  };
+
+  const applyCollapsedSectionsUi = () => {
+    container.querySelectorAll<HTMLButtonElement>("[data-collapse-target]").forEach((btn) => {
+      const targetId = btn.dataset.collapseTarget || "";
+      if (!targetId) return;
+      const section = container.querySelector<HTMLElement>(`#${targetId}`);
+      if (!section) return;
+      const isCollapsed = collapsedSections.has(targetId);
+      section.style.display = isCollapsed ? "none" : "";
+      btn.textContent = isCollapsed ? t("songProfileShow") : t("songsHide");
+    });
+  };
+
+  const persistCollapsedSectionsRemote = () => {
+    if (persistRemoteTimer) window.clearTimeout(persistRemoteTimer);
+    persistRemoteTimer = window.setTimeout(() => {
+      void fetchJson(`/api/me/ui-prefs/${encodeURIComponent(remoteCollapsePrefKey)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ pref_value: JSON.stringify(Array.from(collapsedSections)) }),
+      }).catch(() => {
+        // silent: local sessionStorage remains as fallback
+      });
+    }, 180);
+  };
+
+  const loadCollapsedSectionsRemote = async () => {
+    try {
+      const pref = await fetchJson<{ pref_value?: string | null }>(`/api/me/ui-prefs/${encodeURIComponent(remoteCollapsePrefKey)}`, {
+        credentials: "same-origin",
+      });
+      const raw = String(pref?.pref_value || "").trim();
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return;
+      collapsedSections.clear();
+      parsed.forEach((id) => {
+        const safeId = String(id || "").trim();
+        if (safeId) collapsedSections.add(safeId);
+      });
+      persistCollapsedSections();
+      applyCollapsedSectionsUi();
+    } catch {
+      // fallback to local state only
+    }
+  };
+
+  const normalizeSectionType = (raw: unknown): string => {
+    const text = String(raw || "").trim().toLowerCase();
+    return text || "verse";
+  };
+
+  const normalizeSectionRepeats = (raw: unknown): number => {
+    const n = Number.parseInt(String(raw ?? ""), 10);
+    if (!Number.isFinite(n)) return 1;
+    return Math.max(1, Math.min(32, n));
+  };
+
+  const SECTION_TYPE_LABELS: Record<string, string> = {
+    intro: t("songSectionIntro"),
+    verse: t("songSectionVerse"),
+    prechorus: t("songSectionPrechorus"),
+    chorus: t("songSectionChorus"),
+    bridge: t("songSectionBridge"),
+    outro: t("songSectionOutro"),
+    instrumental: t("songSectionInstrumental"),
+    other: t("songSectionOther"),
+  };
+
+  const buildVoicePickerHtml = (secIdx: number, currentVoice: string): string => {
+    const selectedMembers = (currentVoice && currentVoice.toLowerCase() !== "all")
+      ? currentVoice.split(",").map(v => v.trim()).filter(Boolean)
+      : [];
+    const label = selectedMembers.length > 0 ? escapeHtml(selectedMembers.join(", ")) : escapeHtml(t("lyricsVoiceAll"));
+    const memberRows = bandMembers.map(m => `
+      <label style="display:flex;align-items:center;gap:0.4rem;padding:0.2rem 0.5rem;border-radius:4px;cursor:pointer;font-size:0.8rem;white-space:nowrap;">
+        <input type="checkbox" class="lyrics-voice-member-check" data-idx="${secIdx}" data-member="${escapeHtml(m.name)}" ${selectedMembers.includes(m.name) ? "checked" : ""} />
+        ${escapeHtml(m.name)}
+      </label>`).join("");
+    return `
+      <div class="lyrics-voice-picker" style="position:relative;display:inline-block;max-width:180px;">
+        <button type="button" class="btn btn-ghost btn-compact lyrics-voice-picker-btn" data-idx="${secIdx}"
+          style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:0.82rem;text-align:left;">
+          ${label}
+        </button>
+        <div class="lyrics-voice-dropdown" id="voice-dropdown-${secIdx}"
+          style="display:none;position:absolute;top:calc(100% + 4px);left:0;z-index:200;background:var(--surface,#1e1e2a);border:1px solid var(--border);border-radius:8px;min-width:160px;padding:0.35rem;box-shadow:0 4px 16px rgba(0,0,0,0.5);">
+          <label style="display:flex;align-items:center;gap:0.4rem;padding:0.2rem 0.5rem;border-radius:4px;cursor:pointer;font-size:0.8rem;white-space:nowrap;border-bottom:1px solid rgba(255,255,255,0.07);margin-bottom:0.2rem;">
+            <input type="checkbox" class="lyrics-voice-all-check" data-idx="${secIdx}" ${selectedMembers.length === 0 ? "checked" : ""} />
+            ${escapeHtml(t("lyricsVoiceAll"))}
+          </label>
+          ${memberRows || `<span style="color:var(--muted);font-size:0.78rem;padding:0.2rem 0.5rem;display:block;">${escapeHtml(t("lyricsVoiceNoMembers"))}</span>`}
+        </div>
+      </div>`;
+  };
+
+  const renderLyricsEditor = () => {
+    const lyricsCont = document.getElementById("lyrics-sections");
+    if (!lyricsCont) return;
+    lyricsCont.innerHTML = currentLyrics.map((sec, i) => `
+      <div class="panel lyrics-section ${voiceClass(sec.voice)}" data-lyrics-idx="${i}">
+        <div class="lyrics-section__header" style="gap:0.45rem; flex-wrap:wrap;">
+          <select class="lyrics-sec-type" data-idx="${i}" style="max-width:170px;">
+            ${Object.entries(SECTION_TYPE_LABELS)
+              .map(([val, label]) => `<option value="${val}" ${normalizeSectionType(sec.type) === val ? "selected" : ""}>${escapeHtml(label)}</option>`)
+              .join("")}
+          </select>
+          ${buildVoicePickerHtml(i, String(sec.voice || ""))}
+          <input class="lyrics-sec-repeats" data-idx="${i}" type="number" min="1" max="32" step="1" value="${normalizeSectionRepeats(sec.repeats ?? sec.repeat ?? 1)}" style="width:72px;" title="Repeticiones" />
+          <label style="font-size:0.7rem; color:var(--muted);">M</label>
+          <input class="lyrics-sec-start-measure" data-idx="${i}" type="number" min="1" step="1" value="${sec.startMeasure ?? ""}" placeholder="—" style="width:48px; font-size:0.75rem;" title="Compás inicial" />
+          <label style="font-size:0.7rem; color:var(--muted);">×</label>
+          <input class="lyrics-sec-measure-count" data-idx="${i}" type="number" min="1" step="1" value="${sec.measureCount ?? ""}" placeholder="4" style="width:40px; font-size:0.75rem;" title="Nº compases" />
+          <button class="btn btn-ghost btn-compact del-sec" data-idx="${i}" style="margin-left:auto;">✕</button>
+        </div>
+        <textarea class="lyrics-sec-text" data-idx="${i}" rows="4" style="width:100%; resize:vertical;">${escapeHtml(String(sec.text || ""))}</textarea>
+        <textarea class="lyrics-sec-vocal-notes" data-idx="${i}" rows="2" style="width:100%; resize:vertical; font-size:0.8rem; color:var(--muted); font-style:italic;" placeholder="Notas de interpretación (dinámica, respiración…)">${escapeHtml(String(sec.vocalNotes || ""))}</textarea>
+      </div>
+    `).join("");
+  };
+
+  const scheduleLyricsSave = () => {
+    if (saveTimeout) window.clearTimeout(saveTimeout);
     saveStatus.saving();
-    saveTimeout = setTimeout(async () => {
+    saveTimeout = window.setTimeout(async () => {
       try {
         await fetchOk(`${API_SONGS}/${sid_param}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
           body: JSON.stringify({ lyrics: JSON.stringify(currentLyrics), author: getAuthor() }),
-          credentials: "same-origin"
         });
         saveStatus.saved();
-        void fetchHistory();
+        void renderHistory(sid_param);
       } catch {
         saveStatus.error();
       }
-    }, 1200);
+    }, 260);
   };
 
-  const buildTeleprompterText = (transposeSemitones = 0) => {
-    const secText = currentLyrics.flatMap((sec: any) => {
-      const repeats = Math.max(1, Math.min(12, Number.parseInt(String(sec?.repeat ?? sec?.repeats ?? sec?.times ?? "1"), 10) || 1));
-      return Array.from({ length: repeats }, (_, idx) => {
-        const type = String(sec?.type || "?").toUpperCase();
-        const voice = String(sec?.voice || "").trim();
-        const text = transposeTextChords(String(sec?.text || ""), transposeSemitones);
-        const repeatSuffix = repeats > 1 ? ` · ${idx + 1}/${repeats}` : "";
-        return `[${type}${voice ? ` · ${voice.toUpperCase()}` : ""}${repeatSuffix}]\n${text}`;
-      });
-    }).join("\n\n");
-    const keyInput = document.getElementById("input-song-key-center") as HTMLInputElement | null;
-    const keyLine = keyInput?.value ? `${t("songKeyLabel", { key: transposeKeyLabel(keyInput.value, transposeSemitones) })}\n\n` : "";
-    return keyLine + (secText || t("songProfileNoLyricsTele"));
-  };
-
-  const openTeleprompter = async () => {
-    const arrangementSelect = document.getElementById("song-arrangement-select") as HTMLSelectElement | null;
-    const trackSelect = document.getElementById("song-track-select") as HTMLSelectElement | null;
-    await openStudioTeleprompter({
-      title: t("teleprompterTitle"),
-      content: buildTeleprompterText(0),
-      songId: sid_param,
-      arrangementId: arrangementSelect?.value || undefined,
-      trackId: trackSelect?.value || undefined,
-      fallbackScoreXml: String(currentSongSnapshot?.song_musicxml || ""),
-      fallbackTabText: String(currentSongSnapshot?.tab_text || ""),
-      fallbackTabInstrument: String(currentSongSnapshot?.tab_instrument || "guitar"),
-      transpose: {
-        enabled: true,
-        initialSemitones: 0,
-        minSemitones: -6,
-        maxSemitones: 6,
-        onChangeContent: (next) => buildTeleprompterText(next),
-      },
+  container.querySelectorAll<HTMLButtonElement>("[data-collapse-target]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const targetId = btn.dataset.collapseTarget || "";
+      const section = container.querySelector<HTMLElement>(`#${targetId}`);
+      if (!section) return;
+      const opening = collapsedSections.has(targetId);
+      section.style.display = opening ? "" : "none";
+      if (opening) collapsedSections.delete(targetId);
+      else collapsedSections.add(targetId);
+      persistCollapsedSections();
+      persistCollapsedSectionsRemote();
+      btn.textContent = opening ? t("songsHide") : t("songProfileShow");
     });
+  });
+  applyCollapsedSectionsUi();
+  void loadCollapsedSectionsRemote();
+
+  type SongRelationsPayload = {
+    setlists?: { id: number; title: string }[];
+    events?: { id: number; title: string; event_date?: string }[];
+    albums?: { id: number; title: string }[];
   };
 
-  const fetchHistory = async () => {
-    const histCont = document.getElementById("lyrics-history");
-    const badge = document.getElementById("history-page-badge");
-    const prevBtn = document.getElementById("btn-history-prev") as HTMLButtonElement | null;
-    const nextBtn = document.getElementById("btn-history-next") as HTMLButtonElement | null;
-    if (!histCont) return;
-    const renderHistoryPage = () => {
-      const total = Math.max(1, Math.ceil(Math.max(0, historyRows.length) / HISTORY_PAGE_SIZE));
-      historyPage = Math.max(0, Math.min(total - 1, historyPage));
-      const start = historyPage * HISTORY_PAGE_SIZE;
-      const chunk = historyRows.slice(start, start + HISTORY_PAGE_SIZE);
-      histCont.innerHTML = chunk.map((h: any) => {
-        let txt = escapeHtml(h.lyrics || "");
-        try {
-          const p = JSON.parse(h.lyrics);
-          if (Array.isArray(p)) {
-            const frag = document.createElement("div");
-            p.forEach((sec: any) => {
-              const b = document.createElement("strong");
-              b.textContent = String(sec?.type || "?").toUpperCase();
-              const t = document.createTextNode(`\n${sec?.text || ""}\n\n`);
-              frag.append(b, t);
-            });
-            txt = frag.innerHTML;
-          }
-        } catch { }
-        const ed = escapeHtml(h.author ? h.author.split("@")[0] : "member");
-        return `<details class="panel" style="margin-bottom:0.5rem;"><summary style="cursor:pointer; font-size:0.8rem; color:var(--muted); display:flex; justify-content:space-between;"><span>${escapeHtml(new Date(h.created_at).toLocaleString())}</span> 👤 ${ed}</summary><div style="margin-top:1rem; font-size:0.75rem; white-space:pre-wrap;">${txt}</div></details>`;
-      }).join("");
-      if (badge) badge.textContent = t("scorePageLabel", { current: historyPage + 1, total });
-      if (prevBtn) prevBtn.disabled = historyPage <= 0;
-      if (nextBtn) nextBtn.disabled = historyPage >= (total - 1);
-    };
+  const relationCard = (href: string, kind: string, title: string, detail = ""): string => `
+        <a class="panel song-relation-card" href="${escapeHtml(href)}" style="text-decoration:none; color:var(--text); padding:0.7rem;">
+          <div style="display:flex; justify-content:space-between; gap:0.6rem; align-items:flex-start;">
+            <div style="min-width:0;">
+              <span class="label-muted" style="margin:0; font-size:0.72rem; display:block;">${escapeHtml(kind)}</span>
+              <strong style="font-size:0.88rem; display:block; margin-top:0.15rem;">${escapeHtml(title)}</strong>
+              ${detail ? `<span class="label-muted" style="margin:0.2rem 0 0; font-size:0.78rem; display:block;">${escapeHtml(detail)}</span>` : ""}
+            </div>
+            <span class="label-muted" style="margin:0; flex-shrink:0;">→</span>
+          </div>
+        </a>`;
+
+  const renderRelationsPage = () => {
+    const relationsEl = document.getElementById("song-relations");
+    if (!relationsEl) return;
+    if (!relationsCardsCache.length) {
+      relationsEl.innerHTML = `<p class="label-muted">${t("songRelatedEmpty")}</p>`;
+      return;
+    }
+    const total = relationsCardsCache.length;
+    const totalPages = Math.max(1, Math.ceil(total / RELATIONS_PAGE_SIZE));
+    if (relationsPage > totalPages) relationsPage = totalPages;
+    const start = (relationsPage - 1) * RELATIONS_PAGE_SIZE;
+    const pageCards = relationsCardsCache.slice(start, start + RELATIONS_PAGE_SIZE);
+    const pagination =
+      totalPages > 1
+        ? `
+        <div class="song-relations-pagination" style="display:flex; justify-content:flex-end; gap:0.45rem; align-items:center; margin-top:0.65rem;">
+          <button class="btn btn-ghost btn-compact" id="song-relations-prev-page" type="button" ${relationsPage <= 1 ? "disabled" : ""}>${t("songHistoryPrevPage")}</button>
+          <span class="label-muted" style="margin:0;">${t("songHistoryPageLabel", { page: relationsPage, total: totalPages })}</span>
+          <button class="btn btn-ghost btn-compact" id="song-relations-next-page" type="button" ${relationsPage >= totalPages ? "disabled" : ""}>${t("songHistoryNextPage")}</button>
+        </div>`
+        : "";
+    relationsEl.innerHTML = pageCards.join("") + pagination;
+  };
+
+  const renderRelations = async (songId: string) => {
+    const relationsEl = document.getElementById("song-relations");
+    if (!relationsEl) return;
+    relationsEl.innerHTML = `<p class="label-muted">${t("songRelatedLoading")}</p>`;
     try {
-      historyRows = await fetchJson<any[]>(`${API_SONGS}/${sid_param}/history`, { credentials: "same-origin" });
-      historyPage = 0;
-      renderHistoryPage();
-      if (prevBtn) prevBtn.onclick = () => { historyPage = Math.max(0, historyPage - 1); renderHistoryPage(); };
-      if (nextBtn) nextBtn.onclick = () => {
-        const total = Math.max(1, Math.ceil(Math.max(0, historyRows.length) / HISTORY_PAGE_SIZE));
-        historyPage = Math.min(total - 1, historyPage + 1);
-        renderHistoryPage();
-      };
+      const data = await fetchJson<SongRelationsPayload>(API_RELATIONS(songId), {
+        credentials: "same-origin",
+      });
+      const cards: string[] = [];
+      for (const row of data.setlists || []) {
+        cards.push(
+          relationCard(
+            `/?view=setlist&setlist=${row.id}`,
+            `📋 ${t("menuSetlists")}`,
+            String(row.title || t("untitled")),
+          ),
+        );
+      }
+      for (const row of data.events || []) {
+        const date = String(row.event_date || "").trim();
+        cards.push(
+          relationCard(
+            `/?view=event&event=${row.id}`,
+            `📅 ${t("menuCalendar")}`,
+            String(row.title || t("untitled")),
+            date,
+          ),
+        );
+      }
+      for (const row of data.albums || []) {
+        cards.push(
+          relationCard(
+            `/?view=album&album=${row.id}`,
+            `💿 ${t("menuAlbums")}`,
+            String(row.title || t("untitled")),
+          ),
+        );
+      }
+      if (currentRelationsSongId !== songId) {
+        relationsPage = 1;
+      }
+      currentRelationsSongId = songId;
+      relationsCardsCache = cards;
+      renderRelationsPage();
     } catch {
-      histCont.innerHTML = `<p style="color:var(--muted);">${t("songHistoryLoadFail")}</p>`;
-      if (badge) badge.textContent = t("scorePageDash");
-      if (prevBtn) prevBtn.disabled = true;
-      if (nextBtn) nextBtn.disabled = true;
+      relationsEl.innerHTML = `<p class="label-muted">${t("songRelationsLoadFail")}</p>`;
     }
   };
 
-  const renderSections = () => {
-    const cont = document.getElementById("lyrics-sections")!;
-    const voiceClass = (voiceRaw: unknown): string => {
-      const voice = String(voiceRaw || "").trim().toLowerCase();
-      if (voice === "lead") return "lyrics-section--lead";
-      if (voice === "harm1") return "lyrics-section--harm1";
-      if (voice === "harm2") return "lyrics-section--harm2";
-      if (voice === "choir") return "lyrics-section--choir";
-      return "lyrics-section--all";
-    };
-    cont.innerHTML = currentLyrics.map((sec, i) => `<div class="panel lyrics-section ${voiceClass(sec.voice)}" style="display:flex; flex-direction:column; gap:0.8rem;"><div style="display:flex; justify-content:space-between;"><div style="display:flex; gap:0.5rem; align-items:center;"><select class="type-select" data-idx="${i}" style="background:transparent; color:white; border:none; font-weight:700; text-transform:uppercase; font-size:0.7rem;"><option value="intro" ${sec.type === 'intro' ? 'selected' : ''}>${t("songSectionIntro")}</option><option value="verse" ${sec.type === 'verse' ? 'selected' : ''}>${t("songSectionVerse")}</option><option value="chorus" ${sec.type === 'chorus' ? 'selected' : ''}>${t("songSectionChorus")}</option><option value="bridge" ${sec.type === 'bridge' ? 'selected' : ''}>${t("songSectionBridge")}</option><option value="solo" ${sec.type === 'solo' ? 'selected' : ''}>${t("songSectionSolo")}</option><option value="outro" ${sec.type === 'outro' ? 'selected' : ''}>${t("songSectionOutro")}</option></select><select class="voice-select" data-idx="${i}" style="background:rgba(0,0,0,0.2); color:white; border:1px solid var(--border); border-radius:4px; font-size:0.68rem;"><option value="" ${(sec.voice || '') === '' ? 'selected' : ''}>${t("songVoiceAll")}</option><option value="lead" ${sec.voice === 'lead' ? 'selected' : ''}>${t("songVoiceLead")}</option><option value="harm1" ${sec.voice === 'harm1' ? 'selected' : ''}>${t("songVoiceHarm1")}</option><option value="harm2" ${sec.voice === 'harm2' ? 'selected' : ''}>${t("songVoiceHarm2")}</option><option value="choir" ${sec.voice === 'choir' ? 'selected' : ''}>${t("songVoiceChoir")}</option></select><input type="number" class="measure-input" data-idx="${i}" value="${Number.isFinite(sec.measure) ? sec.measure : 1}" style="width:3rem; background:rgba(0,0,0,0.2); border:1px solid var(--border); color:white; text-align:center; border-radius:4px;" /></div><button class="btn btn-ghost btn-compact del-sec" data-idx="${i}">✕</button></div><textarea class="text-input lyrics-section__text" data-idx="${i}" style="width:100%; min-height:60px; font-family:inherit; resize:none; overflow:hidden;">${escapeHtml(sec.text || "")}</textarea></div>`).join("");
-    cont.querySelectorAll(".text-input").forEach(ta => {
-      (ta as any).style.height = ta.scrollHeight + "px";
-      ta.addEventListener("input", (e: any) => {
-        currentLyrics[parseInt(e.target.dataset.idx)].text = e.target.value; e.target.style.height = "auto"; e.target.style.height = e.target.scrollHeight + "px";
-        queueLyricsPersist();
-      });
+  const renderHistoryPage = () => {
+    const historyEl = document.getElementById("song-history-list");
+    if (!historyEl) return;
+    if (!historyRowsCache.length) {
+      historyEl.innerHTML = `<p class="label-muted">${t("songHistoryEmpty")}</p>`;
+      return;
+    }
+    const total = historyRowsCache.length;
+    const totalPages = Math.max(1, Math.ceil(total / HISTORY_PAGE_SIZE));
+    if (historyPage > totalPages) historyPage = totalPages;
+    const start = (historyPage - 1) * HISTORY_PAGE_SIZE;
+    const pageRows = historyRowsCache.slice(start, start + HISTORY_PAGE_SIZE);
+    historyEl.innerHTML = pageRows.map((h, pageIdx) => {
+        const globalIdx = start + pageIdx;
+        const previousLyrics = historyRowsCache[globalIdx + 1]?.lyrics ?? null;
+        const { headline, diffHtml } = lyricsHistoryEntryDisplay(
+          previousLyrics,
+          h.lyrics,
+          h.author || h.created_by,
+        );
+        const when = escapeHtml(new Date(String(h.created_at || Date.now())).toLocaleString());
+        return `
+        <details class="song-history-entry panel">
+          <summary class="song-history-entry__summary">
+            <span class="song-history-entry__headline">${escapeHtml(headline)}</span>
+            <time class="song-history-entry__when label-muted" datetime="">${when}</time>
+          </summary>
+          <div class="song-history-entry__body">${diffHtml}</div>
+        </details>`;
+      }).join("") + `
+        <div style="display:flex; justify-content:flex-end; gap:0.45rem; align-items:center; margin-top:0.65rem;">
+          <button class="btn btn-ghost btn-compact" id="song-history-prev-page" ${historyPage <= 1 ? "disabled" : ""}>${t("songHistoryPrevPage")}</button>
+          <span class="label-muted" style="margin:0;">${t("songHistoryPageLabel", { page: historyPage, total: totalPages })}</span>
+          <button class="btn btn-ghost btn-compact" id="song-history-next-page" ${historyPage >= totalPages ? "disabled" : ""}>${t("songHistoryNextPage")}</button>
+        </div>
+      `;
+  };
+
+  const renderHistory = async (songId: string) => {
+    const historyEl = document.getElementById("song-history-list");
+    if (!historyEl) return;
+    historyEl.innerHTML = `<p class="label-muted">${t("dashLoading")}</p>`;
+    try {
+      const rows = await fetchJson<any[]>(`${API_SONGS}/${songId}/history`, { credentials: "same-origin" });
+      historyRowsCache = Array.isArray(rows) ? rows : [];
+      if (currentHistorySongId !== songId) {
+        historyPage = 1;
+      }
+      currentHistorySongId = songId;
+      renderHistoryPage();
+    } catch {
+      historyEl.innerHTML = `<p class="label-muted">${t("songHistoryLoadFail")}</p>`;
+    }
+  };
+
+  const loadBandMembers = async () => {
+    if (membersLoaded) return;
+    try {
+      const raw = await fetchJson<any[]>(API_MEMBERS, { credentials: "same-origin" });
+      bandMembers = (raw || []).map((m: any) => ({
+        id: Number(m.id),
+        name: String(m.display_name || m.name || "").trim(),
+      })).filter(m => m.name);
+      membersLoaded = true;
+    } catch {
+      // fail silently — empty dropdown shown
+    }
+  };
+
+  const saveRegistrationMeta = async () => {
+    const genreEl = document.getElementById("select-registration-genre") as HTMLSelectElement | null;
+    const authorsEl = document.getElementById("song-registration-authors-list");
+    const authors = authorsEl ? readAuthorsFromEditor(authorsEl) : registrationAuthors;
+    registrationAuthors = authors;
+    await fetchOk(`${API_SONGS}/${sid_param}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        registration_genre: genreEl?.value?.trim() || "",
+        registration_authors_json: JSON.stringify(authors),
+      }),
+      credentials: "same-origin",
     });
-    cont.querySelectorAll(".type-select, .measure-input, .voice-select").forEach(el => el.addEventListener("change", (e: any) => {
-      const i = parseInt(e.target.dataset.idx, 10);
-      if (el.classList.contains("type-select")) currentLyrics[i].type = e.target.value;
-      else if (el.classList.contains("voice-select")) currentLyrics[i].voice = e.target.value;
-      else currentLyrics[i].measure = parseInt(e.target.value, 10);
-      queueLyricsPersist();
-    }));
-    cont.querySelectorAll(".del-sec").forEach(b => b.addEventListener("click", (e: any) => {
-      currentLyrics.splice(parseInt(e.target.dataset.idx), 1);
-      renderSections();
-      queueLyricsPersist();
-    }));
+    if (currentSongSnapshot) {
+      currentSongSnapshot.registration_genre = genreEl?.value?.trim() || "";
+      currentSongSnapshot.registration_authors_json = JSON.stringify(authors);
+    }
+  };
+
+  const scheduleRegistrationSave = () => {
+    if (registrationSaveTimeout) window.clearTimeout(registrationSaveTimeout);
+    registrationSaveTimeout = window.setTimeout(() => {
+      void saveRegistrationMeta().catch(() => showToast(t("regAuthorsSaveFail"), "error", 2000));
+    }, 700);
+  };
+
+  const syncOfflineButtonUi = async () => {
+    const btn = document.getElementById("btn-song-offline") as HTMLButtonElement | null;
+    const status = document.getElementById("song-offline-status");
+    if (!btn) return;
+    try {
+      const stored = await hasSongOfflineBundle(sid_param);
+      if (status) status.hidden = !stored;
+      btn.textContent = stored ? t("songOfflineDone") : t("songOfflineBtn");
+      btn.title = stored ? t("songOfflineDone") : t("songOfflineBtn");
+    } catch {
+      if (status) status.hidden = true;
+      btn.textContent = t("songOfflineBtn");
+    }
+  };
+
+  const syncArchiveButton = (song: SongRow) => {
+    const btn = document.getElementById("btn-archive-song-profile") as HTMLButtonElement | null;
+    if (!btn) return;
+    btn.textContent = song.archived ? t("songUnarchiveBtn") : t("songArchiveBtn");
   };
 
   const fetchSong = async () => {
-    const s = await fetchJson<any>(`${API_SONGS}/${sid_param}`, { credentials: "same-origin" });
+    if (!membersLoaded) await loadBandMembers();
+    const s = await fetchJson<SongRow>(`${API_SONGS}/${sid_param}`, { credentials: "same-origin" });
     currentSongSnapshot = s;
+    syncArchiveButton(s);
+    currentPrimaryImageId = Array.isArray(s.images)
+      ? Number((s.images.find((img: SongImage) => Number(img?.is_primary || 0) === 1) || {}).id || 0) || null
+      : null;
     
     document.getElementById("song-title")!.textContent = s.title;
+
+    // Field updates from HEAD
     (document.getElementById("check-lyrics-final") as any).checked = !!s.lyrics_finalized;
     (document.getElementById("select-song-type") as any).value = s.song_type || "Original";
+    syncProfileRegistrationUi(s.song_type);
     (document.getElementById("select-published") as any).value = s.published ? "1" : "0";
     (document.getElementById("input-song-bpm") as any).value = s.bpm || "";
     (document.getElementById("input-song-duration") as any).value = Number.isFinite(s.duration_seconds) ? s.duration_seconds : "";
-    (document.getElementById("gear-notes-input") as any).value = s.gear_notes || "";
     (document.getElementById("input-song-key-center") as any).value = s.key_center || "";
     (document.getElementById("input-song-capo") as any).value = Number.isFinite(s.capo_position) ? s.capo_position : "";
     (document.getElementById("input-song-tuning") as any).value = s.tuning || "";
     (document.getElementById("input-song-keyboard-patch") as any).value = s.keyboard_patch || "";
     (document.getElementById("input-song-intro-count") as any).value = Number.isFinite(s.intro_count_in) ? s.intro_count_in : "";
     (document.getElementById("input-song-vocal-notes") as any).value = s.vocal_notes || "";
-    const arrangementSelect = document.getElementById("song-arrangement-select") as HTMLSelectElement | null;
-    const trackSelect = document.getElementById("song-track-select") as HTMLSelectElement | null;
-    const scoreTrackLink = document.getElementById("btn-song-open-track-score") as HTMLAnchorElement | null;
-    if (arrangementSelect && trackSelect) {
-      profileArrangements = await listSongArrangements(String(sid_param));
-      arrangementSelect.innerHTML = profileArrangements.map((a) => `<option value="${a.id}">${escapeHtml(a.name)}${a.is_default ? " · default" : ""}</option>`).join("");
-      const activeArrangement = profileArrangements.find((a) => Number(a.is_default) === 1) || profileArrangements[0];
-      arrangementSelect.value = activeArrangement ? String(activeArrangement.id) : "";
-      if (activeArrangement) {
-        profileTracks = await listArrangementTracks(activeArrangement.id);
-        trackSelect.innerHTML = profileTracks.map((tr: any) => `<option value="${tr.id}">${escapeHtml(tr.display_name || `${tr.instrument} ${tr.slot_index}`)} · ${escapeHtml(String(tr.instrument))}</option>`).join("");
-        if (scoreTrackLink) {
-          const pickedTrack = profileTracks[0];
-          scoreTrackLink.href = pickedTrack
-            ? `/?song=${sid_param}&arrangement=${activeArrangement.id}&track=${pickedTrack.id}`
-            : `/?song=${sid_param}`;
-        }
-      } else {
-        trackSelect.innerHTML = "";
-      }
+
+    disposeToneBridge?.();
+    const toneHost = document.getElementById("tone-bridge-host");
+    if (toneHost) {
+      disposeToneBridge = mountToneBridgePanel(
+        Number(sid_param),
+        toneHost,
+        (s.tone_assets || []) as ToneAssetRow[],
+        showToast,
+      );
     }
-    
+
+    const genreEl = document.getElementById("select-registration-genre") as HTMLSelectElement | null;
+    if (genreEl) genreEl.value = String(s.registration_genre || "").trim();
+    const authorsEl = document.getElementById("song-registration-authors-list");
+    if (authorsEl) {
+      registrationAuthors = parseRegistrationAuthors(s.registration_authors_json);
+      mountRegistrationAuthorsEditor(authorsEl, registrationAuthors, scheduleRegistrationSave);
+    }
+
     const audioUrl = getBestAudioUrl(s);
-    const titleCont = document.getElementById("song-title")!;
-    if (audioUrl && !document.getElementById("btn-play-song-profile")) {
-      const pbtn = document.createElement("button");
-      pbtn.id = "btn-play-song-profile";
-      pbtn.className = "btn btn-primary btn-compact";
-      pbtn.style.marginLeft = "1rem";
-      pbtn.title = t("songListenBtn");
-      pbtn.setAttribute("aria-label", t("songListenBtn"));
-      pbtn.textContent = "▶";
-      pbtn.onclick = () => playGlobalAudio(audioUrl, s.title);
-      titleCont.appendChild(pbtn);
+    const titleActions = document.getElementById("song-profile-title-actions");
+    if (titleActions) {
+      titleActions.innerHTML = "";
+      if (audioUrl) {
+        const pbtn = document.createElement("button");
+        pbtn.id = "btn-play-song-profile";
+        pbtn.type = "button";
+        pbtn.className = "btn btn-primary btn-compact";
+        pbtn.textContent = t("btnListen");
+        pbtn.onclick = () => playGlobalAudio(audioUrl, s.title);
+        titleActions.appendChild(pbtn);
+      }
     }
 
-    const p = (s.images || []).find((img: any) => img.is_primary) || (s.images || [])[0];
-    if (p) document.getElementById("primary-cover-large")!.innerHTML = `<img src="${escapeHtml(p.image_url)}" style="width:100%;height:100%;object-fit:cover;cursor:zoom-in;" class="zoomable"/>`;
-    else document.getElementById("primary-cover-large")!.innerHTML = `<p style="color:var(--muted);">${t("songPrimaryCoverEmpty")}</p>`;
-    
-    document.getElementById("gallery-container")!.innerHTML = (s.images || []).map((img: any) => `<div style="position:relative; border:2px solid ${img.is_primary ? 'var(--accent)' : 'transparent'}; border-radius:4px; overflow:hidden;"><img src="${escapeHtml(img.image_url)}" style="width:100%; aspect-ratio:1; object-fit:cover; cursor:zoom-in;" class="zoomable" /><button data-img-primary="${img.id}" style="position:absolute; bottom:0; left:0; right:0; background:rgba(0,0,0,0.5); color:white; border:none; font-size:0.5rem; cursor:pointer;">★</button><button data-img-del="${img.id}" style="position:absolute; top:0; right:0; background:red; color:white; border:none; border-radius:50%; width:16px; height:16px; font-size:10px; cursor:pointer;">✕</button></div>`).join("");
-    document.getElementById("recordings-list")!.innerHTML = (s.recordings || []).map((r: any) => {
-      const yt = isYoutubeUrl(String(r.url || ""));
-      const recType = String(r.recording_type || "take").trim().toLowerCase();
-      return `<div class="panel" style="display:flex; justify-content:space-between; align-items:center; gap:0.7rem; background:rgba(255,255,255,0.02); padding:0.5rem;">
-        <div style="display:flex; flex-direction:column; gap:0.2rem; min-width:0;">
-          <strong style="white-space:nowrap; text-overflow:ellipsis; overflow:hidden;">${escapeHtml(r.label)}</strong>
-          <span class="label-muted" style="font-size:0.68rem;">${escapeHtml(recordingTypeLabel(recType))} · ${yt ? "YouTube" : "Audio local"}</span>
-        </div>
-        <div style="display:flex; gap:0.5rem;">
-          <button class="btn btn-ghost btn-compact play-rec" data-url="${escapeHtml(r.url)}">${yt ? "▶ YT" : "▶"}</button>
-          <button class="btn btn-ghost btn-compact del-rec" data-id="${r.id}" style="color:red;">✕</button>
-        </div>
-      </div>`;
-    }).join("");
-    
-    try { currentLyrics = JSON.parse(s.lyrics || "[]"); } catch { currentLyrics = s.lyrics ? [{ type: 'verse', text: s.lyrics, measure: 1, voice: "" }] : []; }
-    renderSections();
+    const coverUrl = resolveSongCover(s);
+    window.dispatchEvent(new CustomEvent("riffbase:cover-changed", {
+      detail: { songId: sid_param, coverUrl },
+    }));
+    stripLegacySongProfileCover(container);
 
-    const checklistContainer = document.getElementById("checklist-container");
-    if (checklistContainer) {
-      if (s.published) {
-        const artist = String(BAND_NAME || "Band").trim() || "Band";
-        const query = encodeURIComponent(`${String(s.title || "").trim()} ${artist}`.trim());
-        checklistContainer.innerHTML = `
-          <a class="btn btn-ghost btn-compact" href="https://open.spotify.com/search/${query}" target="_blank" rel="noopener noreferrer">Spotify</a>
-          <a class="btn btn-ghost btn-compact" href="https://music.apple.com/us/search?term=${query}" target="_blank" rel="noopener noreferrer">Apple Music</a>
-          <a class="btn btn-ghost btn-compact" href="https://music.youtube.com/search?q=${query}" target="_blank" rel="noopener noreferrer">YouTube Music</a>
-          <a class="btn btn-ghost btn-compact" href="https://www.deezer.com/search/${query}" target="_blank" rel="noopener noreferrer">Deezer</a>
-        `;
+    const coverLarge = document.getElementById("primary-cover-large");
+    if (coverLarge) {
+      coverLarge.innerHTML = coverUrl
+        ? `<img src="${escapeHtml(coverUrl)}" alt="${escapeHtml(String(s.title || t("untitled")))}" class="zoomable" />`
+        : `<p class="label-muted">${t("albumNoCover")}</p>`;
+    }
+
+    // Gallery container from HEAD
+    const galleryCont = document.getElementById("gallery-container");
+    if (galleryCont) {
+      galleryCont.innerHTML = (s.images || []).map((img: SongImage) => `
+        <div class="song-gallery-thumb${img.is_primary ? " song-gallery-thumb--primary" : ""}">
+          <img src="${escapeHtml(img.image_url)}" style="width:100%; aspect-ratio:1; object-fit:cover; cursor:zoom-in;" class="zoomable" alt="" />
+          <button type="button" class="song-gallery-btn song-gallery-btn--primary" data-img-primary="${img.id}">★</button>
+          <button type="button" class="song-gallery-btn song-gallery-btn--del" data-img-del="${img.id}" title="${escapeHtml(t("genericDelete"))}" aria-label="${escapeHtml(t("genericDelete"))}">✕</button>
+        </div>`).join("");
+    }
+
+    // Production Progress + Checklist (solo originales — no covers)
+    if (!isCoverSongType(s.song_type)) {
+      const doneLyrics = Number(s.lyrics_finalized || 0) === 1;
+      const doneArtwork = Boolean(coverUrl);
+      const doneScore = Boolean(s.has_score || String(s.song_musicxml || "").trim() || String(s.tab_text || "").trim());
+      const doneMaster = hasMasterRecording(s.recordings);
+      const completedSteps = [doneLyrics, doneArtwork, doneScore, doneMaster].filter(Boolean).length;
+      const progressPct = Math.round((completedSteps / 4) * 100);
+      const pEl = document.getElementById("song-production-progress");
+      const pLb = document.getElementById("song-production-label");
+      if (pEl) pEl.style.width = `${progressPct}%`;
+      if (pLb) pLb.textContent = `${progressPct}%`;
+      setChecklistItem("song-check-lyrics", doneLyrics, t("songLyricsFinalized"));
+      setChecklistItem("song-check-artwork", doneArtwork, t("songChecklistArt"));
+      setChecklistItem("song-check-score", doneScore, t("songsEditScore"));
+      setChecklistItem("song-check-master", doneMaster, t("songRecordingTypeMaster"));
+    }
+
+    // Production Notes / Comments
+    const commentsList = document.getElementById("song-comments-list");
+    let notesData: GearNotes = {};
+    try { if (s.gear_notes?.startsWith("{")) notesData = JSON.parse(s.gear_notes) as GearNotes; } catch { }
+    const comments = notesData.comments || [];
+    if (commentsList) {
+      if (comments.length === 0) {
+        commentsList.innerHTML = `<p style="font-size:0.75rem; color:var(--muted); margin:0;">${t("songProductionNotesEmpty")}</p>`;
       } else {
-        const hasMasterRecording = (s.recordings || []).some((r: any) => String(r?.recording_type || "take").trim().toLowerCase() === "master");
-        const stCheck = { lyrics: currentLyrics.some((l) => (l.text || "").trim()), art: (s.images || []).length > 0, score: !!s.has_score, recording: hasMasterRecording };
-        const checklist = [
-          { label: t("songChecklistLyrics"), enabled: stCheck.lyrics },
-          { label: t("songChecklistArt"), enabled: stCheck.art },
-          { label: t("songChecklistScore"), enabled: stCheck.score },
-          { label: t("songChecklistRecording"), enabled: stCheck.recording }
-        ];
-        checklistContainer.innerHTML = checklist.map((item) => `<div style="opacity:${item.enabled ? 1 : 0.4};"><span>${item.enabled ? "✅" : "⭕"}</span> ${item.label}</div>`).join("");
+        commentsList.innerHTML = comments.sort((a, b) => a.time - b.time).map((c, idx: number) => `
+          <div style="display:flex; gap:0.6rem; align-items:center; background:rgba(255,255,255,0.03); padding:0.35rem 0.6rem; border-radius:6px; font-size:0.8rem;">
+            <button class="btn btn-ghost btn-compact jump-comment" data-time="${c.time}" style="color:var(--accent); font-family:ui-monospace, monospace; font-size:0.75rem;">
+              ${new Date(c.time * 1000).toISOString().substr(14, 5)}
+            </button>
+            <span style="flex:1;">${escapeHtml(c.text)}</span>
+            <button class="btn btn-ghost btn-compact del-comment" data-idx="${idx}">✕</button>
+          </div>
+        `).join("");
+        document.querySelectorAll(".jump-comment").forEach(b => b.addEventListener("click", () => {
+           const t = parseFloat((b as HTMLElement).dataset.time || "0");
+           if ((window as any).seekGlobalAudio) (window as any).seekGlobalAudio(t - ((window as any).__studioYoutubePlayerState?.currentTime || 0));
+        }));
       }
     }
-    
-    fetchHistory();
-    try {
-      const relations = await fetchJson<any>(API_RELATIONS(sid_param), { credentials: "same-origin" });
-      const rel = document.getElementById("song-relations");
-      if (rel) {
-        const setlists = (relations?.setlists || []) as any[];
-        const events = (relations?.events || []) as any[];
-        const albums = (relations?.albums || []) as any[];
-        const setlistLinks = setlists.length
-          ? setlists.slice(0, 6).map((row) => `<a class="btn btn-ghost btn-compact" href="/?view=setlist&setlist=${row.id}">📋 ${escapeHtml(String(row.title || ""))}</a>`).join("")
-          : `<span class="label-muted">${t("songRelationsNoneSetlists")}</span>`;
-        const eventLinks = events.length
-          ? events.slice(0, 6).map((row) => `<a class="btn btn-ghost btn-compact" href="/?view=event&event=${row.id}">📅 ${escapeHtml(String(row.event_date || ""))} · ${escapeHtml(String(row.title || ""))}</a>`).join("")
-          : `<span class="label-muted">${t("songRelationsNoneEvents")}</span>`;
-        const albumLinks = albums.length
-          ? albums.slice(0, 6).map((row) => `<a class="btn btn-ghost btn-compact" href="/?view=album&album=${row.id}">💿 ${escapeHtml(String(row.title || ""))}</a>`).join("")
-          : `<span class="label-muted">${t("songRelationsNoneAlbums")}</span>`;
-        rel.innerHTML = `
-          <div style="font-size:0.78rem; color:var(--muted);">${t("songRelationsCounts", { setlists: setlists.length, events: events.length, albums: albums.length })}</div>
-          <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">${setlistLinks}</div>
-          <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">${eventLinks}</div>
-          <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">${albumLinks}</div>
-        `;
-      }
-    } catch {
-      const rel = document.getElementById("song-relations");
-      if (rel) rel.innerHTML = `<p style="margin:0; color:var(--muted); font-size:0.8rem;">${t("songRelationsLoadFail")}</p>`;
+
+    // Mixer & Recordings
+    const mixerList = document.getElementById("mixer-tracks-list");
+    const mixerPlayers: Map<number, HTMLAudioElement> = new Map();
+    if (mixerList && s.recordings) {
+       mixerList.innerHTML = s.recordings.map((r: RecordingRow) => `
+        <div class="panel" style="display:flex; flex-direction:column; gap:0.5rem; background:rgba(255,255,255,0.03); padding:0.6rem;">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <strong style="font-size:0.8rem;">${escapeHtml(r.label)}</strong>
+            <button class="btn btn-ghost btn-compact mixer-mute" data-id="${r.id}">${t("mixerMute")}</button>
+          </div>
+          <input type="range" class="mixer-vol-slider" data-id="${r.id}" min="0" max="1" step="0.05" value="0.8" style="width:100%;" />
+        </div>
+      `).join("");
+      s.recordings.forEach((r: RecordingRow) => {
+        const aud = new Audio(resolveRecordingPlayUrl(r.url));
+        aud.preload = "none";
+        mixerPlayers.set(r.id, aud);
+      });
     }
-    
-    document.querySelectorAll(".zoomable, #primary-cover-large img").forEach(img => img.addEventListener("click", () => { const ov = document.createElement("div"); ov.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,0.9);z-index:9999;display:flex;align-items:center;justify-content:center;cursor:zoom-out;"; ov.innerHTML = `<img src="${(img as any).src}" style="max-width:95vw;max-height:95vh;object-fit:contain;"/>`; document.body.appendChild(ov); ov.onclick = () => ov.remove(); }));
-    document.querySelectorAll(".play-rec").forEach(b => b.addEventListener("click", () => playGlobalAudio((b as any).dataset.url, t("songRecordingTake", { title: s.title }))));
+
+    document.getElementById("recordings-list")!.innerHTML = (s.recordings || []).map((r: RecordingRow) => `
+      <div class="panel" style="display:flex; justify-content:space-between; align-items:center; padding:0.5rem; background:rgba(255,255,255,0.02);">
+        <strong style="font-size:0.85rem;">${escapeHtml(r.label)}</strong>
+        <div style="display:flex; gap:0.4rem;">
+          <button class="btn btn-ghost btn-compact play-rec" data-url="${escapeHtml(r.url)}">▶</button>
+          <button class="btn btn-ghost btn-compact del-rec" data-id="${r.id}">✕</button>
+        </div>
+      </div>
+    `).join("");
+    document.querySelectorAll(".play-rec").forEach(b => b.addEventListener("click", () => {
+      const url = (b as HTMLElement).dataset.url;
+      if (url) playGlobalAudio(resolveRecordingPlayUrl(url), s.title);
+    }));
+
+    // Zoom and gallery actions from HEAD
+    document.querySelectorAll("#primary-cover-large .zoomable, #gallery-container .zoomable").forEach((img) =>
+      img.addEventListener("click", () => {
+        const ov = document.createElement("div");
+        ov.style.cssText =
+          "position:fixed;inset:0;background:rgba(0,0,0,0.9);z-index:9999;display:flex;align-items:center;justify-content:center;cursor:zoom-out;";
+        ov.innerHTML = `<img src="${(img as HTMLImageElement).src}" style="max-width:95vw;max-height:95vh;object-fit:contain;"/>`;
+        document.body.appendChild(ov);
+        ov.onclick = () => ov.remove();
+      }),
+    );
     document.querySelectorAll("[data-img-primary]").forEach(b => b.addEventListener("click", async () => {
       try {
         await fetchOk(`${API_SONGS}/${sid_param}/images/${(b as any).dataset.imgPrimary}`, { method: "PATCH", credentials: "same-origin" });
@@ -356,7 +777,7 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
       const ok = await confirmAction({
         title: t("songDeleteTakeTitle"),
         message: t("songDeleteTakeMessage"),
-        confirmText: t("membersDeleteBtn"),
+        confirmText: t("genericDelete"),
         danger: true
       });
       if (!ok) return;
@@ -368,91 +789,379 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
         showToast(t("toastRecordingDeleteFail"), "error", 1800);
       }
     }));
+
+    // Lyrics editor
+    currentLyrics = loadProfileLyricsSections(s.lyrics);
+    renderLyricsEditor();
+    const lyricsFinalCb = document.getElementById("check-lyrics-final") as HTMLInputElement | null;
+    if (lyricsFinalCb) lyricsFinalCb.checked = Number(s.lyrics_finalized || 0) === 1;
+
+    await Promise.all([
+      renderRelations(String(s.id || sid_param)),
+      renderHistory(String(s.id || sid_param)),
+    ]);
+
+    void syncOfflineButtonUi();
+
   };
 
   fetchSong();
-  document.getElementById("song-arrangement-select")?.addEventListener("change", async (ev) => {
-    const arrangementId = String((ev.target as HTMLSelectElement).value || "");
-    const trackSelect = document.getElementById("song-track-select") as HTMLSelectElement | null;
-    const scoreTrackLink = document.getElementById("btn-song-open-track-score") as HTMLAnchorElement | null;
-    if (!arrangementId || !trackSelect) return;
-    profileTracks = await listArrangementTracks(arrangementId);
-    trackSelect.innerHTML = profileTracks.map((tr: any) => `<option value="${tr.id}">${escapeHtml(tr.display_name || `${tr.instrument} ${tr.slot_index}`)} · ${escapeHtml(String(tr.instrument))}</option>`).join("");
-    if (scoreTrackLink && trackSelect.value) scoreTrackLink.href = `/?song=${sid_param}&arrangement=${arrangementId}&track=${trackSelect.value}`;
+
+  // CRITICAL: Restore delete song functionality
+  document.getElementById("btn-song-offline")?.addEventListener("click", async () => {
+    const btn = document.getElementById("btn-song-offline") as HTMLButtonElement | null;
+    const status = document.getElementById("song-offline-status");
+    if (!btn || btn.disabled) return;
+    const origLabel = t("songOfflineBtn");
+    btn.disabled = true;
+    btn.textContent = t("songOfflineDownloading");
+    if (status) status.hidden = true;
+    try {
+      await buildAndSaveSongOfflineBundle(sid_param);
+      if (status) status.hidden = false;
+      btn.textContent = t("songOfflineDone");
+      showToast(t("songOfflineDone"), "success", 2800);
+    } catch (err) {
+      btn.textContent = origLabel;
+      showToast(err instanceof Error ? err.message : t("songOfflineError"), "error", 3200);
+    } finally {
+      btn.disabled = false;
+      void syncOfflineButtonUi();
+    }
   });
-  document.getElementById("song-track-select")?.addEventListener("change", (ev) => {
-    const arrangementId = (document.getElementById("song-arrangement-select") as HTMLSelectElement | null)?.value || "";
-    const trackId = String((ev.target as HTMLSelectElement).value || "");
-    const scoreTrackLink = document.getElementById("btn-song-open-track-score") as HTMLAnchorElement | null;
-    if (scoreTrackLink && arrangementId && trackId) scoreTrackLink.href = `/?song=${sid_param}&arrangement=${arrangementId}&track=${trackId}`;
-  });
-  document.getElementById("btn-song-arrangement-new")?.addEventListener("click", async () => {
-    const name = await promptTextAction({
-      title: t("songArrModalNameTitle"),
-      message: t("songArrModalNameMsg"),
-      placeholder: t("songArrModalNamePlaceholder"),
-      defaultValue: `Arrangement ${profileArrangements.length + 1}`,
-      confirmText: t("commonAccept"),
-      cancelText: t("commonCancel"),
+
+  document.getElementById("btn-archive-song-profile")?.addEventListener("click", async () => {
+    const song = currentSongSnapshot;
+    if (!song) return;
+    const isArchived = !!song.archived;
+    const ok = await confirmAction({
+      title: isArchived ? t("songUnarchiveBtn") : t("songArchiveBtn"),
+      message: isArchived ? t("songUnarchiveMessage") : t("songArchiveMessage"),
+      confirmText: isArchived ? t("songUnarchiveBtn") : t("songArchiveBtn"),
+      danger: false,
     });
-    if (!name) return;
-    await createArrangement(String(sid_param), name);
-    await fetchSong();
-  });
-  document.getElementById("btn-song-track-new")?.addEventListener("click", async () => {
-    const arrangementId = (document.getElementById("song-arrangement-select") as HTMLSelectElement | null)?.value || "";
-    if (!arrangementId) return;
-    const trackDraft = await promptTrackAction({
-      title: t("songTrackModalInstrumentTitle"),
-      message: t("songTrackModalInstrumentMsg"),
-      defaultInstrument: "guitar",
-      instruments: [
-        { value: "guitar", label: t("songTrackInstrumentGuitar") },
-        { value: "bass", label: t("songTrackInstrumentBass") },
-        { value: "drums", label: t("songTrackInstrumentDrums") },
-        { value: "keyboard", label: t("songTrackInstrumentKeyboard") },
-        { value: "other", label: t("songTrackInstrumentOther") },
-      ],
-      labelPlaceholder: t("songTrackModalNamePlaceholder"),
-      defaultLabel: `guitar ${(profileTracks || []).filter((t) => t.instrument === "guitar").length + 1}`,
-      confirmText: t("commonAccept"),
-      cancelText: t("commonCancel"),
-    });
-    if (!trackDraft) return;
-    const instrument = trackDraft.instrument;
-    const instrumentCount = (profileTracks || []).filter((t) => t.instrument === instrument).length + 1;
-    const label = (trackDraft.label || `${instrument} ${instrumentCount}`) || undefined;
-    await createArrangementTrack(arrangementId, instrument, label);
-    await fetchSong();
-  });
-  
-  document.getElementById("gear-notes-input")?.addEventListener("input", (e: any) => {
-    if (gearTimeout) clearTimeout(gearTimeout);
-    gearStatus.saving();
-    gearTimeout = setTimeout(async () => {
-      try {
-        await fetchOk(`${API_SONGS}/${sid_param}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ gear_notes: e.target.value }), credentials: "same-origin" });
-        gearStatus.saved();
-      } catch {
-        gearStatus.error();
+    if (!ok) return;
+    try {
+      await fetchOk(`${API_SONGS}/${sid_param}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ archived: isArchived ? 0 : 1 }),
+      });
+      currentSongSnapshot = { ...song, archived: isArchived ? 0 : 1 };
+      syncArchiveButton(currentSongSnapshot as SongRow);
+      showToast(isArchived ? t("toastSongUnarchived") : t("toastSongArchived"), "success", 1600);
+      if (!isArchived) {
+        setTimeout(() => { window.location.href = "/?view=songs"; }, 1200);
       }
-    }, 1500);
+    } catch {
+      showToast(t("saveError"), "error", 1800);
+    }
   });
-  document.getElementById("input-song-bpm")?.addEventListener("input", (e: any) => {
+
+  document.getElementById("btn-delete-song-profile")?.addEventListener("click", async () => {
+    const ok = await confirmAction({
+      title: t("songsDeleteBtn"),
+      message: t("songDeleteMessage"),
+      confirmText: t("songsDeleteBtn"),
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await fetchOk(`${API_SONGS}/${sid_param}`, {
+        method: "DELETE",
+        credentials: "same-origin",
+      });
+      showToast(t("toastSongDeleted"), "success", 1200);
+      window.location.href = "/?view=songs";
+    } catch {
+      showToast(t("saveError"), "error", 1800);
+    }
+  });
+
+  // Teleprompter listeners
+  container.addEventListener("click", async (ev) => {
+    const target = ev.target as HTMLElement;
+    const btn = target.closest("#btn-open-teleprompter");
+    if (!btn) return;
+    ev.preventDefault();
+    const s = currentSongSnapshot;
+    if (!s) return;
+    try {
+      await openStudioTeleprompter({
+        title: String(s.title || t("untitled")),
+        content: formatLyricsForTeleprompter(JSON.stringify(currentLyrics)),
+        songId: sid_param,
+        fallbackScoreXml: String(s.song_musicxml || ""),
+        fallbackTabText: String(s.tab_text || ""),
+        fallbackTabInstrument: String(s.tab_instrument || "guitar"),
+      });
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), "error", 2200);
+    }
+  });
+
+  // Mic Recording
+  document.getElementById("btn-mic-record")?.addEventListener("click", async () => {
+    const btn = document.getElementById("btn-mic-record") as HTMLButtonElement;
+    const status = document.getElementById("mic-record-status");
+    if (recorder.state === "recording") {
+      const blob = await recorder.stop();
+      if (status) status.hidden = true;
+      btn.textContent = t("songMicRecord");
+      const label = await promptTextAction({ title: t("songMicSaveTitle"), message: t("songMicSaveMsg"), defaultValue: t("songMicSavePlaceholder") });
+      if (label) {
+        const fd = new FormData(); fd.append("file", blob, "rec.wav"); fd.append("label", label); fd.append("recording_type", "take");
+        await fetchOk(`${API_SONGS}/${sid_param}/recordings`, { method: "POST", body: fd, credentials: "same-origin" });
+        fetchSong();
+      }
+    } else {
+      await recorder.start();
+      if (status) status.hidden = false;
+      btn.textContent = t("songMicStop");
+    }
+  });
+
+  document.getElementById("btn-add-song-comment")?.addEventListener("click", async () => {
+    const inp = document.getElementById("input-song-comment") as HTMLInputElement;
+    const text = inp.value.trim();
+    if (!text) return;
+    let notesData: GearNotes = {};
+    try { if (currentSongSnapshot?.gear_notes?.startsWith("{")) notesData = JSON.parse(currentSongSnapshot.gear_notes) as GearNotes; } catch { }
+    const comments = notesData.comments || [];
+    let cur = 0;
+    const yt = (window as any).__studioYoutubePlayerState;
+    if (yt?.playing) cur = yt.currentTime || 0;
+    comments.push({ time: cur, text, author: "Member" });
+    notesData.comments = comments;
+    await fetchOk(`${API_SONGS}/${sid_param}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ gear_notes: JSON.stringify(notesData, null, 2) }), credentials: "same-origin" });
+    inp.value = "";
+    fetchSong();
+  });
+
+  document.getElementById("btn-remove-song-cover")?.addEventListener("click", async () => {
+    if (!currentPrimaryImageId) {
+      showToast(t("coverNoPrimary"), "info", 1800);
+      return;
+    }
+    const ok = await confirmAction({
+      title: t("coverRemoveTitle"),
+      message: t("coverRemoveMessage"),
+      confirmText: t("coverRemoveConfirm"),
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await fetchOk(`${API_SONGS}/${sid_param}/images/${currentPrimaryImageId}`, {
+        method: "DELETE",
+        credentials: "same-origin",
+      });
+      showToast(t("coverRemoved"), "success", 1800);
+      await fetchSong();
+    } catch {
+      showToast(t("coverRemoveFail"), "error", 2400);
+    }
+  });
+
+  document.getElementById("btn-add-section")?.addEventListener("click", () => {
+    currentLyrics.push({ type: "verse", voice: "all", repeats: 1, text: "" });
+    renderLyricsEditor();
+    scheduleLyricsSave();
+  });
+
+  container.addEventListener("click", (ev) => {
+    const target = ev.target as HTMLElement;
+
+    // Voice picker dropdown toggle
+    const pickerBtn = target.closest(".lyrics-voice-picker-btn") as HTMLElement | null;
+    if (pickerBtn) {
+      const idx = Number(pickerBtn.dataset.idx ?? -1);
+      const dropdown = document.getElementById(`voice-dropdown-${idx}`);
+      if (dropdown) {
+        // Close all other open dropdowns
+        container.querySelectorAll<HTMLElement>(".lyrics-voice-dropdown").forEach(d => {
+          if (d !== dropdown) d.style.display = "none";
+        });
+        const isOpen = dropdown.style.display !== "none";
+        dropdown.style.display = isOpen ? "none" : "block";
+        if (!isOpen) {
+          // Close on next click outside this picker
+          window.setTimeout(() => {
+            const closeHandler = ((e: Event) => {
+              if (!(e.target as HTMLElement).closest(".lyrics-voice-picker")) {
+                dropdown.style.display = "none";
+                document.removeEventListener("click", closeHandler);
+              }
+            }) as EventListener;
+            document.addEventListener("click", closeHandler);
+          }, 0);
+        }
+      }
+      return;
+    }
+
+    const delBtn = target.closest(".del-sec") as HTMLElement | null;
+    if (!delBtn) return;
+    const idx = Number(delBtn.dataset.idx || -1);
+    if (idx < 0 || idx >= currentLyrics.length) return;
+    currentLyrics.splice(idx, 1);
+    renderLyricsEditor();
+    scheduleLyricsSave();
+  });
+
+  container.addEventListener("click", (ev) => {
+    const target = ev.target as HTMLElement;
+    if (target.closest("#song-history-prev-page")) {
+      if (historyPage > 1) {
+        historyPage -= 1;
+        renderHistoryPage();
+      }
+      return;
+    }
+    if (target.closest("#song-history-next-page")) {
+      const totalPages = Math.max(1, Math.ceil(historyRowsCache.length / HISTORY_PAGE_SIZE));
+      if (historyPage < totalPages) {
+        historyPage += 1;
+        renderHistoryPage();
+      }
+      return;
+    }
+    if (target.closest("#song-relations-prev-page")) {
+      if (relationsPage > 1) {
+        relationsPage -= 1;
+        renderRelationsPage();
+      }
+      return;
+    }
+    if (target.closest("#song-relations-next-page")) {
+      const totalPages = Math.max(1, Math.ceil(relationsCardsCache.length / RELATIONS_PAGE_SIZE));
+      if (relationsPage < totalPages) {
+        relationsPage += 1;
+        renderRelationsPage();
+      }
+    }
+  });
+
+  container.addEventListener("input", (ev) => {
+    const target = ev.target as HTMLElement;
+    const idx = Number((target as HTMLInputElement).dataset.idx ?? -1);
+    if (idx < 0 || idx >= currentLyrics.length) return;
+    if (target instanceof HTMLTextAreaElement) {
+      if (target.classList.contains("lyrics-sec-text")) {
+        currentLyrics[idx] = { ...currentLyrics[idx], text: target.value };
+        scheduleLyricsSave();
+      } else if (target.classList.contains("lyrics-sec-vocal-notes")) {
+        currentLyrics[idx] = { ...currentLyrics[idx], vocalNotes: target.value };
+        scheduleLyricsSave();
+      }
+    } else if (target instanceof HTMLInputElement && target.classList.contains("lyrics-sec-voice")) {
+      currentLyrics[idx] = { ...currentLyrics[idx], voice: target.value.trim() };
+      scheduleLyricsSave();
+    }
+  });
+
+  container.addEventListener("change", (ev) => {
+    const target = ev.target as HTMLElement;
+
+    // Multi-member voice checkboxes
+    if (target instanceof HTMLInputElement && target.classList.contains("lyrics-voice-member-check")) {
+      const idx = Number(target.dataset.idx ?? -1);
+      if (idx < 0 || idx >= currentLyrics.length) return;
+      const memberName = target.dataset.member || "";
+      const rawVoice = String(currentLyrics[idx].voice || "");
+      const current = rawVoice.split(",").map(v => v.trim()).filter(v => v && v.toLowerCase() !== "all");
+      const next = target.checked
+        ? [...current, memberName].filter((v, i, a) => a.indexOf(v) === i)
+        : current.filter(v => v !== memberName);
+      const newVoice = next.join(", ");
+      currentLyrics[idx] = { ...currentLyrics[idx], voice: newVoice };
+      const btn = container.querySelector<HTMLElement>(`.lyrics-voice-picker-btn[data-idx="${idx}"]`);
+      if (btn) btn.textContent = next.length > 0 ? next.join(", ") : t("lyricsVoiceAll");
+      const allCheck = container.querySelector<HTMLInputElement>(`.lyrics-voice-all-check[data-idx="${idx}"]`);
+      if (allCheck) allCheck.checked = next.length === 0;
+      scheduleLyricsSave();
+      return;
+    }
+    if (target instanceof HTMLInputElement && target.classList.contains("lyrics-voice-all-check")) {
+      const idx = Number(target.dataset.idx ?? -1);
+      if (idx < 0 || idx >= currentLyrics.length) return;
+      if (target.checked) {
+        container.querySelectorAll<HTMLInputElement>(`.lyrics-voice-member-check[data-idx="${idx}"]`).forEach(c => { c.checked = false; });
+        currentLyrics[idx] = { ...currentLyrics[idx], voice: "" };
+        const btn = container.querySelector<HTMLElement>(`.lyrics-voice-picker-btn[data-idx="${idx}"]`);
+        if (btn) btn.textContent = t("lyricsVoiceAll");
+        scheduleLyricsSave();
+      } else {
+        target.checked = true; // prevent deselecting "All" with no members checked
+      }
+      return;
+    }
+
+    if (target instanceof HTMLInputElement && target.id === "check-lyrics-final") {
+      const lyrics_finalized = target.checked ? 1 : 0;
+      fetchOk(`${API_SONGS}/${sid_param}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ lyrics_finalized }),
+      })
+        .then(() => {
+          setChecklistItem("song-check-lyrics", target.checked, t("songLyricsFinalized"));
+        })
+        .catch(() => saveStatus.error());
+      return;
+    }
+
+    if (!(target instanceof HTMLInputElement || target instanceof HTMLSelectElement)) return;
+    const idx = Number((target as HTMLInputElement).dataset.idx || -1);
+    if (idx < 0 || idx >= currentLyrics.length) return;
+
+    if (target.classList.contains("lyrics-sec-type")) {
+      currentLyrics[idx] = { ...currentLyrics[idx], type: normalizeSectionType(target.value) };
+      scheduleLyricsSave();
+      renderLyricsEditor();
+        return;
+    }
+    if (target.classList.contains("lyrics-sec-voice")) {
+      currentLyrics[idx] = { ...currentLyrics[idx], voice: String(target.value).trim() || "" };
+      scheduleLyricsSave();
+        return;
+    }
+    if (target.classList.contains("lyrics-sec-repeats")) {
+      currentLyrics[idx] = { ...currentLyrics[idx], repeats: normalizeSectionRepeats(target.value) };
+      scheduleLyricsSave();
+      return;
+    }
+    if (target.classList.contains("lyrics-sec-start-measure")) {
+      const v = target.value.trim();
+      currentLyrics[idx] = { ...currentLyrics[idx], startMeasure: v ? Math.max(1, parseInt(v, 10) || 1) : undefined };
+      scheduleLyricsSave();
+      return;
+    }
+    if (target.classList.contains("lyrics-sec-measure-count")) {
+      const v = target.value.trim();
+      currentLyrics[idx] = { ...currentLyrics[idx], measureCount: v ? Math.max(1, parseInt(v, 10) || 4) : undefined };
+      scheduleLyricsSave();
+      return;
+    }
+  });
+
+  // RESTORED field listeners from HEAD
+  document.getElementById("input-song-bpm")?.addEventListener("input", (e: Event) => {
     if (bpmTimeout) clearTimeout(bpmTimeout);
-    bpmTimeout = setTimeout(async () => {
+    bpmTimeout = window.setTimeout(async () => {
       try {
-        await fetchOk(`${API_SONGS}/${sid_param}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ bpm: parseInt(e.target.value, 10) || null }), credentials: "same-origin" });
+        await fetchOk(`${API_SONGS}/${sid_param}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ bpm: parseInt((e.target as HTMLInputElement).value, 10) || null }), credentials: "same-origin" });
         showToast(t("toastBpmSaved"), "success", 1000);
       } catch {
         showToast(t("toastBpmSaveFail"), "error", 1400);
       }
     }, 1000);
   });
-  document.getElementById("input-song-duration")?.addEventListener("input", (e: any) => {
+  document.getElementById("input-song-duration")?.addEventListener("input", (e: Event) => {
     if (durationTimeout) clearTimeout(durationTimeout);
-    durationTimeout = setTimeout(async () => {
-      const raw = parseInt(e.target.value, 10);
+    durationTimeout = window.setTimeout(async () => {
+      const raw = parseInt((e.target as HTMLInputElement).value, 10);
       try {
         await fetchOk(`${API_SONGS}/${sid_param}`, {
           method: "PATCH",
@@ -470,7 +1179,7 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
     document.getElementById(id)?.addEventListener("input", () => {
       if (presetTimeout) clearTimeout(presetTimeout);
       presetStatus.saving();
-      presetTimeout = setTimeout(async () => {
+      presetTimeout = window.setTimeout(async () => {
         const capoRaw = parseInt((document.getElementById("input-song-capo") as HTMLInputElement | null)?.value || "", 10);
         const introRaw = parseInt((document.getElementById("input-song-intro-count") as HTMLInputElement | null)?.value || "", 10);
         try {
@@ -494,78 +1203,37 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
       }, 900);
     });
   });
-  document.getElementById("btn-open-teleprompter")?.addEventListener("click", () => { void openTeleprompter(); });
-  document.getElementById("btn-delete-song-profile")?.addEventListener("click", async () => {
-    const ok = await confirmAction({
-      title: t("songsDeleteTitle"),
-      message: t("songsDeleteMessage"),
-      confirmText: t("songsDeleteBtn"),
-      danger: true
-    });
-    if (!ok) return;
-    try {
-      await fetchOk(`${API_SONGS}/${sid_param}`, { method: "DELETE", credentials: "same-origin" });
-      showToast(t("toastSongDeleted"), "success", 1200);
-      window.location.href = "/?view=songs";
-    } catch {
-      showToast(t("toastSongDeleteFail"), "error", 1800);
-    }
+  document.getElementById("select-registration-genre")?.addEventListener("change", scheduleRegistrationSave);
+  document.getElementById("btn-add-registration-author")?.addEventListener("click", () => {
+    const authorsEl = document.getElementById("song-registration-authors-list") as HTMLElement & { __addAuthor?: () => void };
+    authorsEl?.__addAuthor?.();
   });
-  document.getElementById("btn-export-legal-bundle")?.addEventListener("click", async () => {
-    const button = document.getElementById("btn-export-legal-bundle") as HTMLButtonElement | null;
-    if (button) {
-      button.disabled = true;
-      button.textContent = t("btnExporting");
+  document.getElementById("btn-download-registration-package")?.addEventListener("click", () => {
+    const snap = currentSongSnapshot;
+    if (!snap) {
+      showToast(t("dashLoading"), "info", 1200);
+      return;
     }
-    try {
-      const response = await fetch(`${API_SONGS}/${sid_param}/legal-bundle.zip`, { credentials: "same-origin" });
-      if (!response.ok) throw new Error("legal_bundle_export_failed");
-      const blob = await response.blob();
-      const href = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = href;
-      const contentDisposition = response.headers.get("content-disposition") || "";
-      const match = contentDisposition.match(/filename=\"([^\"]+)\"/);
-      link.download = match?.[1] || `song_${sid_param}_legal_bundle.zip`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      URL.revokeObjectURL(href);
-      showToast(t("toastLegalBundleOk"), "success", 1500);
-    } catch {
-      showToast(t("toastLegalBundleFail"), "error", 2000);
-    } finally {
-      if (button) {
-        button.disabled = false;
-        button.textContent = t("btnExportLegalBundle");
-      }
-    }
+    if (isCoverSongType(snap.song_type)) return;
+    openRegistrationPackageModal(snap, sid_param, showToast, saveRegistrationMeta);
   });
-  document.getElementById("btn-add-section")?.addEventListener("click", () => {
-    currentLyrics.push({ type: 'verse', text: '', measure: 1, voice: "" });
-    renderSections();
-    queueLyricsPersist();
-  });
-  ["check-lyrics-final", "select-song-type", "select-published"].forEach((id) =>
-    document.getElementById(id)?.addEventListener("change", async () => {
-      const wasPublished = Boolean(currentSongSnapshot?.published);
-      const nextPublished = (document.getElementById("select-published") as HTMLSelectElement | null)?.value === "1";
-      await fetchOk(`${API_SONGS}/${sid_param}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          lyrics_finalized: (document.getElementById("check-lyrics-final") as any).checked,
-          song_type: (document.getElementById("select-song-type") as any).value,
-          published: nextPublished,
-        }),
-        credentials: "same-origin",
-      });
-      if (!wasPublished && nextPublished) {
-        showToast("Felicidades! Esta cancion ya esta publicada.", "success", 1800);
-      }
-      fetchSong();
-    }),
-  );
+
+  ["select-song-type", "select-published"].forEach(id => document.getElementById(id)?.addEventListener("change", async () => {
+    const songType = (document.getElementById("select-song-type") as HTMLSelectElement | null)?.value;
+    syncProfileRegistrationUi(songType);
+    await fetchOk(`${API_SONGS}/${sid_param}`, {
+      method: "PATCH", 
+      headers: { "Content-Type": "application/json" }, 
+      body: JSON.stringify({ 
+        song_type: (document.getElementById("select-song-type") as any).value, 
+        published: (document.getElementById("select-published") as any).value === "1" 
+      }), 
+      credentials: "same-origin" 
+    }); 
+    fetchSong(); 
+  }));
+
+  // CRITICAL: RESTORED upload listeners from HEAD
   document.getElementById("btn-upload-gallery")?.addEventListener("click", async () => {
     const uploadBtn = document.getElementById("btn-upload-gallery") as HTMLButtonElement | null;
     const f_input = (document.getElementById("input-gallery-file") as any).files[0] as File | undefined;
@@ -599,7 +1267,7 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
     } catch (err) {
       const msg = String(err);
       if (msg.includes("413")) showToast(t("toastImageTooBigServer"), "error", 2200);
-      else if (msg.includes("400")) showToast(t("toastUnsupportedImageFormat"), "error", 2200);
+      else if (msg.includes("400")) showToast(t("toastImageFormat400"), "error", 2200);
       else if (msg.includes("404")) showToast(t("toastSong404"), "error", 2200);
       else showToast(t("toastImageUploadFail"), "error", 1800);
     } finally {
@@ -609,18 +1277,17 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
       }
     }
   });
+
   document.getElementById("btn-upload-recording")?.addEventListener("click", async () => {
     const uploadBtn = document.getElementById("btn-upload-recording") as HTMLButtonElement | null;
     const f_input = (document.getElementById("input-recording-file") as any).files[0] as File | undefined;
     const l = (document.getElementById("input-recording-label") as any).value;
-    const recordingType = String((document.getElementById("input-recording-type") as HTMLSelectElement | null)?.value || "take").trim().toLowerCase();
     if (!f_input) {
       showToast(t("toastPickAudioFirst"), "info", 1400);
       return;
     }
     if (f_input.size > MAX_AUDIO_UPLOAD_BYTES) {
-      const maxMb = Math.round(MAX_AUDIO_UPLOAD_BYTES / (1024 * 1024));
-      showToast(`Audio demasiado grande (max. ${maxMb} MB)`, "error", 2600);
+      showToast(t("toastAudioTooBig14"), "error", 2200);
       return;
     }
     const type = String(f_input.type || "").toLowerCase();
@@ -632,68 +1299,68 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
       uploadBtn.disabled = true;
       uploadBtn.textContent = t("btnUploading");
     }
-    try {
-      const formData = new FormData();
-      formData.append("file", f_input, f_input.name || "recording.wav");
-      formData.append("label", l || t("songTakeDefaultLabel"));
-      formData.append("recording_type", recordingType);
-      await fetchOk(`${API_SONGS}/${sid_param}/recordings`, {
-        method: "POST",
-        body: formData,
-        credentials: "same-origin",
-      });
-      fetchSong();
-      showToast(t("toastAudioUploaded"), "success", 1300);
-    } catch (err) {
-      const msg = String(err || "");
-      if (msg.includes("413")) {
-        const maxMb = Math.round(MAX_AUDIO_UPLOAD_BYTES / (1024 * 1024));
-        showToast(`Audio demasiado grande (max. ${maxMb} MB)`, "error", 2600);
-      } else if (msg.includes("400")) showToast(t("toastInvalidAudioFile"), "error", 2200);
-      else showToast(`${t("toastAudioUploadFail")}: ${msg}`, "error", 2600);
-    } finally {
+    const r = new FileReader();
+    r.onload = async () => {
+      try {
+        await fetchOk(`${API_SONGS}/${sid_param}/recordings`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url: r.result, label: l || "Toma" }),
+          credentials: "same-origin"
+        });
+        fetchSong();
+        showToast(t("toastAudioUploaded"), "success", 1300);
+      } catch {
+        showToast(t("toastAudioUploadFail"), "error", 1800);
+      } finally {
+        if (uploadBtn) {
+          uploadBtn.disabled = false;
+          uploadBtn.textContent = t("btnUploadAudio");
+        }
+      }
+    };
+    r.onerror = () => {
       if (uploadBtn) {
         uploadBtn.disabled = false;
         uploadBtn.textContent = t("btnUploadAudio");
       }
-    }
+      showToast(t("toastAudioReadError"), "error", 1700);
+    };
+    r.readAsDataURL(f_input);
   });
-  document.getElementById("btn-link-recording-youtube")?.addEventListener("click", async () => {
-    const urlInput = document.getElementById("input-recording-youtube-url") as HTMLInputElement | null;
-    const labelInput = document.getElementById("input-recording-label") as HTMLInputElement | null;
-    const linkBtn = document.getElementById("btn-link-recording-youtube") as HTMLButtonElement | null;
-    const url = String(urlInput?.value || "").trim();
-    const label = String(labelInput?.value || "").trim() || t("songTakeDefaultLabel");
-    const recordingType = String((document.getElementById("input-recording-type") as HTMLSelectElement | null)?.value || "reference").trim().toLowerCase();
-    if (!url) {
-      showToast("Pega la URL de YouTube primero.", "info", 1400);
-      return;
-    }
-    if (!isYoutubeUrl(url)) {
-      showToast("La URL no parece un enlace válido de YouTube.", "error", 1800);
-      return;
-    }
-    if (linkBtn) {
-      linkBtn.disabled = true;
-      linkBtn.textContent = "Vinculando...";
-    }
+
+  const driveParams = new URLSearchParams(window.location.search);
+  const driveOutcome = driveParams.get("drive");
+  if (driveOutcome === "connected") {
+    showToast(t("songDriveConnectedToast"), "success", 2800);
+  } else if (driveOutcome === "error") {
+    showToast(t("songDriveErrorToast"), "error", 4200);
+  }
+
+  document.getElementById("btn-connect-drive")?.addEventListener("click", () => {
+    window.location.href = `${API_GOOGLE_DRIVE_CONNECT}?song_id=${encodeURIComponent(sid_param)}`;
+  });
+
+  document.getElementById("btn-link-recording-drive")?.addEventListener("click", async () => {
+    const raw = (document.getElementById("input-recording-drive-url") as HTMLInputElement | null)?.value.trim();
+    if (!raw) return;
+    const label = (document.getElementById("input-recording-label") as HTMLInputElement | null)?.value.trim();
+    const recording_type = (document.getElementById("input-recording-type") as HTMLSelectElement | null)?.value || "reference";
     try {
-      await fetchOk(`${API_SONGS}/${sid_param}/recordings`, {
+      await fetchOk(API_GOOGLE_DRIVE_LINK, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url, label, recording_type: recordingType }),
-        credentials: "same-origin",
+        body: JSON.stringify({
+          song_id: Number(sid_param),
+          url: raw,
+          label: label || undefined,
+          recording_type,
+        }),
       });
-      if (urlInput) urlInput.value = "";
+      showToast(t("toastAudioUploaded"), "success", 1300);
       fetchSong();
-      showToast("YouTube vinculado a Grabaciones.", "success", 1300);
     } catch {
-      showToast("No se pudo vincular el YouTube.", "error", 1900);
-    } finally {
-      if (linkBtn) {
-        linkBtn.disabled = false;
-        linkBtn.textContent = "Vincular YouTube";
-      }
+      showToast(t("toastAudioUploadFail"), "error", 1800);
     }
   });
 };

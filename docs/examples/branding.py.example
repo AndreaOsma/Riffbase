@@ -1,8 +1,8 @@
-"""Example branding settings for music-studio."""
+"""Example branding settings for riffbase."""
 
 # Copy this file to `branding.py` and customize values.
 
 APP_TITLE = "Studio Partituras"
-APP_SUBTITLE = "Madame X"
-PRIMARY_COLOR = "#7c3aed"
-ACCENT_COLOR = "#22d3ee"
+APP_SUBTITLE = "Band"
+PRIMARY_COLOR = "#e11d48"
+ACCENT_COLOR = "#be123c"

@@ -1,95 +1,118 @@
-# Studio — Scores
+# riffbase
 
-Web app for bands and musicians: browse **songs**, open **sheet music** (MusicXML), work with **TAB**, attach **recordings**, use a **calendar** and **setlists**, and use lightweight **rehearsal tools** (metronome, sections, teleprompter-style lyrics).
+Workspace for bands and musicians: songs, **sheet music** (MusicXML + Guitar Pro via AlphaTab), **TAB**, recordings, calendar, setlists, and rehearsal tools (metronome, section loops, teleprompter lyrics, stage mode).
 
-Scores render with [OpenSheetMusicDisplay](https://opensheetmusicdisplay.github.io/). Reference audio uses [WaveSurfer.js](https://wavesurfer-js.org/). During playback, the score cursor follows the waveform with a simple linear mapping over cursor steps.
+Sheet music renders with [OpenSheetMusicDisplay](https://opensheetmusicdisplay.github.io/) for MusicXML and [AlphaTab](https://alphatab.net/) for Guitar Pro files (notation + TAB simultaneously). Reference audio uses [WaveSurfer.js](https://wavesurfer-js.org/).
 
-The UI is available in **English** and **Spanish** when the language selector is enabled.
+UI available in **English** and **Spanish**.
+
+---
+
+## Quick start (Docker)
+
+Pre-built image: [andreaosma/riffbase](https://hub.docker.com/r/andreaosma/riffbase) on Docker Hub.
+
+```bash
+docker pull andreaosma/riffbase:latest
+docker run --rm -p 8080:8080 -v riffbase_data:/data andreaosma/riffbase:latest
+```
+
+Or build from source with Compose:
+
+```bash
+git clone <repo-url>
+cd riffbase/deploy
+
+cp .env.example .env
+# Edit .env only if you want a custom port or band name.
+# Defaults: port 8080, band name "Band", English UI, native login enabled.
+
+docker compose up -d --build
+```
+
+Open `http://localhost:8080/`. On first load, a **setup screen** asks you to create the admin account (email + password, min 8 characters). That's it.
+
+**Useful defaults (no `.env` changes needed to get started):**
+
+| Setting | Default |
+|---|---|
+| Port | 8080 |
+| Band name | Band |
+| Login | Native (email + password) |
+| Data | SQLite in a named Docker volume |
+
+To stop: `docker compose down`. Data persists in the volume across restarts. To back up the database:
+
+```bash
+docker compose cp riffbase:/data/riffbase.db ./riffbase-backup.db
+```
+
+See [docs/DOCKER.md](docs/DOCKER.md) for branding rebuilds, health checks, and restore.
+
+---
+
+## Local development
+
+**Requirements:** Node.js 20+, Python 3.11+.
+
+```bash
+# Frontend
+cp .env.example .env
+npm install
+npm run dev        # http://localhost:5173
+
+# Backend (separate terminal)
+cd backend
+pip install -r requirements.txt
+RIFFBASE_DB_PATH=./dev.db flask run --port 8080
+```
+
+The Vite dev server proxies `/api/` and `/auth/` to `:8080`. Configuration variables are documented in `.env.example` and consumed in `src/config.ts`.
+
+**iOS (optional):** the `ios/` project is not in the repo. After `npm run build`, generate it locally with `npx cap sync ios` (see [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md)).
+
+---
 
 ## Features
 
-- **Repertoire and song profiles**
-  - Song catalog with search and quick actions.
-  - Song profile with lyrics, metadata, publishing status, relations (setlists/events/albums), and history.
-  - Recording management with typed recordings: `take`, `rehearsal`, `reference`, `master`.
-- **Score and TAB workflow**
-  - MusicXML score rendering with zoom, cursor, section navigation, and rehearsal transport.
-  - TAB support with visual grid editing, section-aware workflow, and score/TAB conversion.
-  - Instrument-aware handling (guitar, bass, drums, keyboard) and lightweight simulation tools.
-- **Teleprompter and performance mode**
-  - Full-screen teleprompter for rehearsal/stage with section structure and readability controls.
-  - Setlist stage mode with next/previous flow, transition notes, and performance-friendly navigation.
-  - Lyrics formatting supports repeated sections for realistic live flow.
-- **Audio and playback**
-  - Song audio playback from uploads and linked YouTube URLs.
-  - Persistent mini-player dock across SPA navigation.
-  - Large audio upload path using multipart handling in the API.
-- **Calendar and planning**
-  - Monthly calendar with event types, schedule hints, iCal/webcal subscription, and setlist linking.
-  - Advanced recurrence for event creation (daily/weekly/monthly, interval, count/until).
-  - Series management including bulk edit and "from this event onward" updates.
-- **Albums and sessions**
-  - Album management with ordering, cover handling, and publish state.
-  - Photo sessions module for visual material management.
-- **Members and permissions**
-  - Member management with role-aware permissions.
-  - Multi-instrument member assignment and member-centric rehearsal behavior.
-  - Optional Cloudflare Access integration for user provisioning and policy sync.
-- **Branding, social and media surfaces**
-  - Runtime branding/theme settings (name, title, theme, favicon, extended branding options).
-  - Social page with embeddable Instagram viewer URL configurable from settings.
-  - Videoclips page with local video uploads and linked YouTube viewers.
-- **Deployment and operations**
-  - Self-hosted Docker deployment assets and runtime configuration support.
-  - Built-in docs for deployment, runbook, and release guidance.
+- **Songs** — title, type (original/cover), key, BPM, lyrics by section, recordings, images.
+- **Sheet music** — MusicXML editor and viewer (OSMD). Guitar Pro files (.gp–.gp7) upload and render with notation + TAB via AlphaTab.
+- **Setlists** — ordered song lists, transition notes, PDF export (tracklist + lyrics), stage mode.
+- **Rehearsal** — metronome, section loops, teleprompter lyrics, score cursor sync.
+- **Calendar & sessions** — events, rehearsal sessions, photos.
+- **Members** — roles (admin / manager / member / viewer), instruments, native login or Cloudflare Access.
+- **Albums & relations** — group songs, link external resources.
 
-## Quick start
+---
 
-**Requirements:** Node.js 20 or newer. For persisted data (songs, calendar, setlists, etc.) you also need the **Studio** API (Flask, SQLite) under `backend/`—typically deployed behind the same origin as the SPA in production.
+## Authentication
 
-```bash
-cp .env.example .env
-# Edit .env: branding, VITE_PUBLIC_BASE / routes, VITE_API_BASE as needed.
+By default, native login (email + password) is enabled. On a fresh install, the first request hits the setup screen to create the initial admin account.
 
-npm install
-npm run dev
-```
+To disable native login (Cloudflare Access only deployments): set `RIFFBASE_NATIVE_AUTH_ENABLED=0` in the `api` environment.
 
-- **Production build:** `npm run build` → static assets in `dist/`.
-- **Docker (full stack):** from `deploy/`, copy `deploy/.env.example` to `deploy/.env`, then `docker compose up -d --build`. See [docs/DOCKER.md](docs/DOCKER.md).
-- **Static-only preview:** use `npm run preview` for a quick local build preview.
-
-Configuration variables are documented in `.env.example` and consumed in `src/config.ts`.
-
-## Access and Members
-
-When Cloudflare Access integration is enabled in the API container (`CF_ACCESS_*`):
-
-- `Members` can create users in Cloudflare Access (`/access/users`).
-- `Members` can also synchronize the managed Access application policy allow-list (`studio-members-managed` by default).
-- In practice, application access is governed by Access policy, not only by directory user creation.
-
-If Cloudflare list/search endpoints are inconsistent in a tenant, use successful create responses (`201`) plus policy sync status in API responses (`cf_policy_sync`) as the source of truth.
+---
 
 ## Documentation
 
 | Resource | Contents |
-| --- | --- |
-| [docs/README.md](docs/README.md) | Documentation index and scope. |
+|---|---|
+| [docs/DOCKER.md](docs/DOCKER.md) | Self-hosted Docker Compose — branding, rebuild, backup, restore. |
+| [docs/RUNBOOK.md](docs/RUNBOOK.md) | Operations — health checks, SQLite backup and restore. |
 | [docs/STACK.md](docs/STACK.md) | Frontend stack summary. |
-| [docs/DOCKER.md](docs/DOCKER.md) | Self-hosted Docker Compose. |
+| [docs/saas/LICENSE-STRATEGY.md](docs/saas/LICENSE-STRATEGY.md) | Open-core / source-available licensing. |
+| [docs/saas/TERMS.md](docs/saas/TERMS.md) / [PRIVACY.md](docs/saas/PRIVACY.md) | Hosted service legal drafts. |
+
+---
 
 ## License
 
-This project is distributed under the [PolyForm Noncommercial License 1.0.0](LICENSE). In short: recipients may use and modify the code for noncommercial purposes under those terms. Copyright holders of their own deployments or forks retain their commercialization rights for their own product; PolyForm restrictions apply to parties receiving the software under that license.
+**Source-available** under [PolyForm Noncommercial License 1.0.0](LICENSE). You may study, self-host, and modify for non-commercial use. Managed hosting and Organization features are a separate commercial offering — see [docs/saas/LICENSE-STRATEGY.md](docs/saas/LICENSE-STRATEGY.md).
 
 ## Community
 
-| Topic | Link |
-| --- | --- |
-| License | [PolyForm Noncommercial 1.0.0](LICENSE) |
-| Issues/changes | Open a PR in this repository |
-
-This repository uses [Dependabot](.github/dependabot.yml) for npm and Python dependency updates.
-
-Treat `.env` and any API tokens as secrets: do not commit them. If something sensitive was ever pushed, rotate it and clean history before publishing a fork or mirror.
+| | |
+|---|---|
+| Security | [SECURITY.md](SECURITY.md) |
+| Contributing | [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) |
+| Code of conduct | [docs/CODE_OF_CONDUCT.md](docs/CODE_OF_CONDUCT.md) |

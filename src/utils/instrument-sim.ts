@@ -30,6 +30,9 @@ export type InstrumentSimSettings = {
   startStep: number;
   endStep: number;
   loop: boolean;
+  /** Optional IR from song tone bridge (convolution wet mix). */
+  irBuffer?: AudioBuffer | null;
+  irWet?: number;
   onStep?: (step: number) => void;
   onState?: (playing: boolean, message: string) => void;
 };
@@ -38,24 +41,18 @@ type SimVoice = {
   waveform: OscillatorType;
   decay: number;
   gain: number;
-  attack: number;
-  release: number;
-  brightness: number;
-  detuneCents: number;
-  noiseClick: number;
 };
 
 const CLAMP = (v: number, min: number, max: number): number => Math.min(max, Math.max(min, v));
-const SOFT_CLIP = (x: number): number => Math.tanh(x * 1.35) / Math.tanh(1.35);
 
 const PRESET_VOICES: Record<SimPreset, SimVoice> = {
-  clean: { waveform: "triangle", decay: 0.25, gain: 0.046, attack: 0.005, release: 0.09, brightness: 0.62, detuneCents: 2.4, noiseClick: 0.1 },
-  crunch: { waveform: "sawtooth", decay: 0.21, gain: 0.052, attack: 0.003, release: 0.08, brightness: 0.82, detuneCents: 4.5, noiseClick: 0.2 },
-  muted: { waveform: "square", decay: 0.11, gain: 0.044, attack: 0.0018, release: 0.05, brightness: 0.75, detuneCents: 3.0, noiseClick: 0.28 },
-  finger: { waveform: "triangle", decay: 0.34, gain: 0.072, attack: 0.008, release: 0.12, brightness: 0.43, detuneCents: 1.2, noiseClick: 0.06 },
-  pick: { waveform: "sawtooth", decay: 0.28, gain: 0.074, attack: 0.0026, release: 0.1, brightness: 0.68, detuneCents: 2.2, noiseClick: 0.12 },
-  tight: { waveform: "square", decay: 0.085, gain: 0.068, attack: 0.001, release: 0.04, brightness: 0.86, detuneCents: 1.2, noiseClick: 0.22 },
-  room: { waveform: "triangle", decay: 0.14, gain: 0.081, attack: 0.002, release: 0.09, brightness: 0.66, detuneCents: 2.0, noiseClick: 0.16 },
+  clean: { waveform: "triangle", decay: 0.22, gain: 0.05 },
+  crunch: { waveform: "sawtooth", decay: 0.18, gain: 0.058 },
+  muted: { waveform: "square", decay: 0.09, gain: 0.046 },
+  finger: { waveform: "sine", decay: 0.24, gain: 0.072 },
+  pick: { waveform: "sawtooth", decay: 0.2, gain: 0.078 },
+  tight: { waveform: "square", decay: 0.08, gain: 0.07 },
+  room: { waveform: "triangle", decay: 0.12, gain: 0.085 },
 };
 
 export function defaultPresetForInstrument(instrument: TabInstrument): SimPreset {
@@ -72,13 +69,6 @@ function tabLaneBaseFrequency(instrument: TabInstrument, lane: string): number {
     if (key === "A") return 55.0;
     if (key === "E") return 41.2;
     return 55.0;
-  }
-  if (instrument === "keyboard") {
-    if (key === "C5") return 523.25;
-    if (key === "A4") return 440.0;
-    if (key === "F4") return 349.23;
-    if (key === "C4") return 261.63;
-    return 261.63;
   }
   if (key === "E") return 329.63;
   if (key === "B") return 246.94;
@@ -177,16 +167,11 @@ export function exportTabSimulationWav(
 
   for (let step = startStep; step <= endStep; step += 1) {
     const t0 = (step - startStep) * stepSec;
-    const beatAccent = ((step - startStep) % 4) === 0 ? 1.1 : ((step - startStep) % 2 === 0 ? 1.04 : 0.97);
-    const stepJitter = (Math.random() * 2 - 1) * settings.humanize * 0.0028;
-    let voiceN = 0;
     matrix.order.forEach((lane) => {
       const token = String((matrix.rows.get(lane) || [])[step] || "").trim();
       if (!token || token === "-") return;
       const parsed = parseTabToken(token);
-      const localJitter = (Math.random() * 2 - 1) * settings.humanize * 0.0016;
-      const strumSpread = Math.min(0.006, voiceN * 0.0017);
-      const startSample = Math.floor((t0 + stepJitter + localJitter + strumSpread) * sampleRate);
+      const startSample = Math.floor(t0 * sampleRate);
       let dur: number;
       let freq = 0;
       let gain = preset.gain * volume;
@@ -196,7 +181,7 @@ export function exportTabSimulationWav(
         if (!def) return;
         freq = def.frequency;
         dur = Math.max(0.05, def.decay * decayScale);
-        gain = def.baseGain * volume * beatAccent * (parsed.accent ? 1.22 : 1);
+        gain = def.baseGain * volume * (parsed.accent ? 1.22 : 1);
         if (parsed.ghost) gain *= 0.72;
         noiseHat = def.noiseHat;
       } else {
@@ -205,43 +190,19 @@ export function exportTabSimulationWav(
         dur = Math.max(0.05, preset.decay * decayScale);
         if (parsed.ghost) gain *= 0.65;
         if (parsed.accent) gain *= 1.18;
-        gain *= beatAccent;
       }
       const samplesCount = Math.floor(dur * sampleRate);
-      const atk = Math.max(0.0015, preset.attack);
-      const rel = Math.max(0.02, preset.release);
-      const driftCents = (Math.random() * 2 - 1) * (preset.detuneCents + settings.humanize * 9);
-      const freqVar = Math.pow(2, driftCents / 1200);
-      const f = freq * freqVar;
       for (let i = 0; i < samplesCount; i += 1) {
         const idx = startSample + i;
         if (idx >= out.length) break;
         const tt = i / sampleRate;
-        const envAtk = Math.min(1, tt / atk);
-        const tailStart = Math.max(0, dur - rel);
-        const envRel = tt <= tailStart ? 1 : Math.max(0, 1 - (tt - tailStart) / rel);
-        const env = envAtk * envRel * Math.exp(-(tt / dur) * 2.25);
-        const bassish = instrument === "bass" && !noiseHat;
-        const baseWave = noiseHat ? (Math.random() * 2 - 1) * 0.55 : Math.sin(2 * Math.PI * f * tt);
-        const wave = bassish
-          ? (
-            Math.sin(2 * Math.PI * f * tt) * 0.76
-            + Math.sin(2 * Math.PI * (f * 0.5) * tt) * 0.26
-            + Math.sin(2 * Math.PI * (f * 2) * tt) * 0.14
-          )
-          : baseWave;
-        const pickNoise = Math.random() * 2 - 1;
-        const clickEnv = Math.exp(-tt * 120);
-        const sample = (wave * env + pickNoise * clickEnv * preset.noiseClick) * gain;
-        out[idx] += bassish ? SOFT_CLIP(sample) : sample;
+        const env = Math.exp(-(tt / dur) * 3.1);
+        const wave = noiseHat
+          ? (Math.random() * 2 - 1) * 0.55
+          : Math.sin(2 * Math.PI * freq * tt);
+        out[idx] += wave * env * gain;
       }
-      voiceN += 1;
     });
-  }
-  if (instrument === "bass") {
-    for (let i = 0; i < out.length; i += 1) {
-      out[i] = SOFT_CLIP(out[i] * 1.06);
-    }
   }
   return writeWav(out, sampleRate);
 }
@@ -252,11 +213,19 @@ export class InstrumentSimEngine {
   private timeoutId: number | null = null;
   private oscillators: OscillatorNode[] = [];
   private gains: GainNode[] = [];
+  private convolvers: ConvolverNode[] = [];
   private playing = false;
   private hhOpen: OscillatorNode[] = [];
   private stateCb: ((playing: boolean, message: string) => void) | null = null;
+  private irBuffer: AudioBuffer | null = null;
+  private irWet = 0.38;
 
   constructor(private readonly getAudioContext: () => AudioContext) {}
+
+  setImpulseResponse(buffer: AudioBuffer | null, wetMix = 0.38): void {
+    this.irBuffer = buffer;
+    this.irWet = Math.max(0, Math.min(1, wetMix));
+  }
 
   get isPlaying(): boolean {
     return this.playing;
@@ -274,9 +243,13 @@ export class InstrumentSimEngine {
     this.gains.forEach((gain) => {
       try { gain.disconnect(); } catch { }
     });
+    this.convolvers.forEach((node) => {
+      try { node.disconnect(); } catch { }
+    });
     this.hhOpen = [];
     this.oscillators = [];
     this.gains = [];
+    this.convolvers = [];
     this.playing = false;
     this.onState(false, message);
   }
@@ -294,23 +267,24 @@ export class InstrumentSimEngine {
     const volume = CLAMP(settings.volume || 1, 0, 2);
     const decayScale = CLAMP(settings.decayScale ?? 1, 0.45, 1.5);
     const preset = PRESET_VOICES[settings.preset] || PRESET_VOICES[defaultPresetForInstrument(instrument)];
+    this.setImpulseResponse(settings.irBuffer ?? null, settings.irWet ?? 0.38);
     this.stateCb = settings.onState || null;
     const stepMs = 60000 / safeBpm / 4;
     let step = startStep;
     this.playing = true;
     const span = endStep - startStep + 1;
     const loopHint = settings.loop ? ` · Loop ${startStep + 1}–${endStep + 1}` : "";
-    this.onState(true, `Simulating TAB · ${span} step(s) / ${matrix.length}${loopHint}`);
+    this.onState(true, `Simulando TAB · ${span} paso(s) / ${matrix.length}${loopHint}`);
 
     const tick = (): void => {
       if (!this.playing) return;
       settings.onStep?.(step);
-      this.playStep(ac, matrix, instrument, step, preset, volume, decayScale, humanize);
+      this.playStep(ac, matrix, instrument, step, preset, volume, decayScale);
       if (step >= endStep) {
         if (settings.loop) {
           step = startStep;
         } else {
-          this.stop("Simulation completed");
+          this.stop("Simulación completada");
           return;
         }
       } else {
@@ -333,18 +307,12 @@ export class InstrumentSimEngine {
     step: number,
     preset: SimVoice,
     volume: number,
-    decayScale: number,
-    humanize: number
+    decayScale: number
   ): void {
-    let voiceN = 0;
-    const beatAccent = (step % 4) === 0 ? 1.1 : (step % 2 === 0 ? 1.04 : 0.97);
     matrix.order.forEach((lane) => {
       const token = String((matrix.rows.get(lane) || [])[step] || "").trim();
       if (!token || token === "-") return;
       const parsed = parseTabToken(token);
-      const strumDelayMs = Math.min(10, voiceN * 3);
-      const humanDelayMs = (Math.random() * 2 - 1) * 12 * humanize;
-      const delaySec = Math.max(0, (strumDelayMs + humanDelayMs) / 1000);
       if (instrument === "drums") {
         const key = lane.toUpperCase();
         if (parsed.choke && key === "HH") {
@@ -356,7 +324,7 @@ export class InstrumentSimEngine {
         const def = drumSimLane(key);
         if (!def) return;
         const gain =
-          def.baseGain * beatAccent * (parsed.accent ? 1.2 : 1) * (parsed.ghost ? 0.7 : 1) * volume;
+          def.baseGain * (parsed.accent ? 1.2 : 1) * (parsed.ghost ? 0.7 : 1) * volume;
         const decay = def.decay * decayScale;
         this.spawnTone(
           ac,
@@ -364,43 +332,14 @@ export class InstrumentSimEngine {
           def.noiseHat ? "square" : "triangle",
           decay,
           gain,
-          def.noiseHat,
-          {
-            attack: preset.attack,
-            release: preset.release,
-            brightness: preset.brightness,
-            detuneCents: preset.detuneCents + humanize * 8,
-            noiseClick: preset.noiseClick,
-            delaySec,
-          }
+          def.noiseHat
         );
-        voiceN += 1;
         return;
       }
       if (parsed.fret === null) return;
       const freq = tabLaneBaseFrequency(instrument, lane) * Math.pow(2, parsed.fret / 12);
-      const isBass = instrument === "bass";
-      const gain = preset.gain * beatAccent * (parsed.accent ? 1.18 : 1) * (parsed.ghost ? 0.62 : 1) * volume;
-      this.spawnTone(ac, freq, preset.waveform, preset.decay * decayScale, gain, false, {
-        attack: isBass ? Math.max(0.004, preset.attack) : preset.attack,
-        release: isBass ? Math.max(0.1, preset.release) : preset.release,
-        brightness: isBass ? Math.max(0.22, preset.brightness * 0.82) : preset.brightness,
-        detuneCents: (isBass ? preset.detuneCents * 0.7 : preset.detuneCents) + humanize * 10,
-        noiseClick: isBass ? Math.min(0.1, preset.noiseClick) : preset.noiseClick,
-        delaySec,
-      });
-      if (isBass && freq > 46) {
-        // Add a subtle sub-oscillator to reinforce low end without muddying articulation.
-        this.spawnTone(ac, freq * 0.5, "sine", preset.decay * decayScale * 0.95, gain * 0.3, false, {
-          attack: Math.max(0.005, preset.attack * 1.2),
-          release: Math.max(0.12, preset.release * 1.15),
-          brightness: 0.1,
-          detuneCents: 0.35 + humanize * 1.6,
-          noiseClick: 0,
-          delaySec,
-        });
-      }
-      voiceN += 1;
+      const gain = preset.gain * (parsed.accent ? 1.18 : 1) * (parsed.ghost ? 0.62 : 1) * volume;
+      this.spawnTone(ac, freq, preset.waveform, preset.decay * decayScale, gain, false);
     });
   }
 
@@ -410,15 +349,7 @@ export class InstrumentSimEngine {
     waveform: OscillatorType,
     decay: number,
     gainValue: number,
-    keepOpenForChoke: boolean,
-    dynamics?: {
-      attack: number;
-      release: number;
-      brightness: number;
-      detuneCents: number;
-      noiseClick: number;
-      delaySec: number;
-    }
+    keepOpenForChoke: boolean
   ): void {
     while (this.oscillators.length >= MAX_SIM_VOICE_NODES) {
       const oldOsc = this.oscillators.shift();
@@ -433,63 +364,41 @@ export class InstrumentSimEngine {
       }
     }
     if (!Number.isFinite(frequency) || frequency <= 0) return;
-    const attack = Math.max(0.001, dynamics?.attack ?? 0.003);
-    const release = Math.max(0.018, dynamics?.release ?? 0.06);
-    const delay = Math.max(0, dynamics?.delaySec ?? 0);
-    const detune = (Math.random() * 2 - 1) * Math.max(0, dynamics?.detuneCents ?? 0);
-    const brightness = CLAMP(dynamics?.brightness ?? 0.6, 0, 1);
     const osc = ac.createOscillator();
-    const filter = ac.createBiquadFilter();
-    const clickOsc = ac.createOscillator();
-    const clickGain = ac.createGain();
     const gain = ac.createGain();
     osc.type = waveform;
     osc.frequency.value = frequency;
-    osc.detune.value = detune;
-    filter.type = "lowpass";
-    filter.frequency.value = 520 + brightness * 3600 + frequency * 0.45;
-    filter.Q.value = 0.7 + brightness * 2.4;
-    const now = ac.currentTime + delay;
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(Math.max(0.0001, gainValue), now + attack);
-    const toneDur = Math.max(0.03, decay);
-    const relStart = Math.max(now + attack + 0.004, now + toneDur - release);
-    gain.gain.setValueAtTime(Math.max(0.0001, gainValue), relStart);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + toneDur);
-    osc.connect(filter);
-    filter.connect(gain);
-    gain.connect(ac.destination);
-    clickOsc.type = "square";
-    clickOsc.frequency.value = 2200 + Math.random() * 700;
-    clickGain.gain.setValueAtTime(0.0001, now);
-    clickGain.gain.exponentialRampToValueAtTime(
-      Math.max(0.0001, gainValue * CLAMP(dynamics?.noiseClick ?? 0, 0, 0.4)),
-      now + 0.0015
-    );
-    clickGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.014);
-    clickOsc.connect(clickGain);
-    clickGain.connect(ac.destination);
-    osc.start(now);
-    osc.stop(now + toneDur);
-    clickOsc.start(now);
-    clickOsc.stop(now + 0.015);
+    gain.gain.value = gainValue;
+    osc.connect(gain);
+    if (this.irBuffer && this.irWet > 0.02) {
+      const dry = ac.createGain();
+      dry.gain.value = gainValue * (1 - this.irWet * 0.85);
+      const wet = ac.createGain();
+      wet.gain.value = gainValue * this.irWet;
+      const conv = ac.createConvolver();
+      conv.buffer = this.irBuffer;
+      gain.connect(dry);
+      dry.connect(ac.destination);
+      gain.connect(conv);
+      conv.connect(wet);
+      wet.connect(ac.destination);
+      this.convolvers.push(conv);
+      this.gains.push(dry, wet);
+    } else {
+      gain.connect(ac.destination);
+    }
+    osc.start();
+    osc.stop(ac.currentTime + Math.max(0.03, decay));
     this.oscillators.push(osc);
-    this.oscillators.push(clickOsc);
     this.gains.push(gain);
-    this.gains.push(clickGain);
     if (keepOpenForChoke) this.hhOpen.push(osc);
     window.setTimeout(() => {
       try { osc.disconnect(); } catch { }
-      try { filter.disconnect(); } catch { }
-      try { clickOsc.disconnect(); } catch { }
-      try { clickGain.disconnect(); } catch { }
       try { gain.disconnect(); } catch { }
       this.oscillators = this.oscillators.filter((node) => node !== osc);
-      this.oscillators = this.oscillators.filter((node) => node !== clickOsc);
       this.gains = this.gains.filter((node) => node !== gain);
-      this.gains = this.gains.filter((node) => node !== clickGain);
       this.hhOpen = this.hhOpen.filter((node) => node !== osc);
-    }, Math.max(110, decay * 1000 + 220));
+    }, Math.max(90, decay * 1000 + 180));
   }
 
   private onState(playing: boolean, message: string): void {

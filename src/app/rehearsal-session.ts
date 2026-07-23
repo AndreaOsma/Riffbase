@@ -2,32 +2,48 @@
  * Rehearsal session lifecycle: studio score state, save hooks, and dock audio.
  */
 
-import WaveSurfer from "wavesurfer.js";
 import { t } from "../i18n";
-import { templateBlank } from "../musicxml/templates";
-import { buildTabFromXml, buildXmlFromTab, type TabInstrument } from "../musicxml/tabs";
+import { templateBlank, type TabInstrument } from "../musicxml";
 import { OsmdAdapter } from "../osmd/OsmdAdapter";
+import {
+  loadGpScore,
+  reconcileNotationFromScoreXml,
+  resetToCanvasTabView,
+  syncTabEditorToMusicXml,
+} from "./notation-view";
+import { renderArrangementTrackStrip, syncTabInstrumentSelect } from "./tab-studio-ui";
+import {
+  refreshMemberModeUi,
+  setMemberRehearsalMode,
+  bindMemberModeControl,
+} from "./rehearsal-member-mode";
 import {
   InstrumentSimEngine,
   type InstrumentSimSettings,
   type SimPreset,
 } from "../utils/instrument-sim";
+import { getRuntimeBandName } from "./runtime-branding-state";
 import { API_MEMBERS, API_SONGS } from "../config";
 import { fetchJson, fetchOk } from "../utils/http";
 import { readRehearsalPrefs } from "../utils/rehearsal-prefs";
 import { readSessionState, writeSessionState } from "../utils/session-storage";
 import { showToast } from "../utils/toast";
-import { parseTabMatrix } from "../utils/tab-matrix";
+import { parseTabMatrix, tabOrderForInstrument } from "../utils/tab-matrix";
 import { escapeHtml } from "../utils/sanitize";
 import { countMusicXmlMeasures } from "../utils/musicxml-measures";
+import {
+  applySongDurationField,
+  estimateSongDurationSeconds,
+} from "../utils/song-duration-estimate";
+import type { RecordingRow } from "../types/api";
+import type { SongRow } from "../modules/songs/types";
 import { openStudioTeleprompter } from "../utils/studio-teleprompter";
-import { playInExternalAudioWindow } from "../utils/external-audio-window";
-import { isYoutubeUrl, playYoutubeInMiniPlayer, toggleYoutubeMiniPlayerPlayback } from "../utils/youtube-player";
 import { promptTextAction, promptTrackAction, setElementTextById } from "../utils/ui";
 import { formatTime } from "../utils/format-time";
 import { formatLyricsForTeleprompter, buildSectionRanges, buildTabForTeleprompter } from "./rehearsal-format";
-import type { RehearsalPrefs } from "../types/studio";
-import type { ArrangementRow, ArrangementTrackRow } from "../types/studio";
+import { refreshToneSimSelect } from "./tone-sim-bridge";
+import { renderSectionTextWithChords } from "../utils/lyrics-chord-render";
+import type { RehearsalPrefs, ArrangementRow, ArrangementTrackRow } from "../types/studio";
 import {
   createArrangement,
   createArrangementTrack,
@@ -39,13 +55,20 @@ import {
   putTrackTab,
 } from "../services/arrangements";
 import { RS, SCORE_ZOOM_MIN, SCORE_ZOOM_MAX } from "./rehearsal-state";
-
+import { clampScoreZoom } from "./studio-bootstrap";
+import { updateSongGpAttachUi } from "./song-gp-attach";
 
 const API_RECORDINGS = (sid: string) => `${API_SONGS}/${sid}/recordings`;
 
-export function clampScoreZoom(next: number): number {
-  return Math.min(SCORE_ZOOM_MAX, Math.max(SCORE_ZOOM_MIN, next));
+export function updateTechnicalHeader(songTitle: string, artistName: string, keyCenter: string, bpm: number): void {
+  setElementTextById("notation-song-title", songTitle);
+  setElementTextById("notation-song-artist", artistName || getRuntimeBandName());
+  setElementTextById("notation-song-key", keyCenter ? t("scoreHeaderKey", { key: keyCenter }) : "");
+
+  const bpmInput = document.getElementById("input-bpm-direct") as HTMLInputElement | null;
+  if (bpmInput) bpmInput.value = String(bpm);
 }
+
 export function updateMeasureDisplay(measure: number | null): void {
   if (RS.displayedMeasure === measure) return;
   RS.displayedMeasure = measure;
@@ -82,19 +105,31 @@ export function getSelectedTrackId(): string {
   return sel?.value || "";
 }
 
-export function setMemberRehearsalMode(enabled: boolean): void {
-  RS.memberModeEnabled = Boolean(enabled);
+function estimateSongDurationSecondsFromNotation(xml: string, bpm: number): number | null {
+  const tabEditor = document.getElementById("tab-editor") as HTMLTextAreaElement | null;
+  return estimateSongDurationSeconds({
+    musicXml: xml,
+    tabText: tabEditor?.value,
+    bpm,
+  });
 }
 
-function estimateSongDurationSecondsFromNotation(xml: string, bpm: number): number | null {
-  const measures = Math.max(0, countMusicXmlMeasures(xml));
-  if (!measures) return null;
-  const safeBpm = Math.max(40, Number.isFinite(bpm) ? bpm : 120);
-  const seconds = Math.round((measures * 4 * 60) / safeBpm);
-  return Math.max(1, seconds);
+/** PATCH songs.duration_seconds from current rehearsal notation + BPM. */
+export async function syncSongDurationFromNotation(sid: string): Promise<number | null> {
+  const seconds = estimateSongDurationSecondsFromNotation(RS.currentScoreXml, RS.rehearsalBpm);
+  if (seconds == null) return null;
+  await fetchOk(`${API_SONGS}/${sid}`, {
+    method: "PATCH",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ duration_seconds: seconds }),
+  });
+  applySongDurationField(seconds);
+  return seconds;
 }
 
 export async function loadScoreXml(xml: string): Promise<void> {
+  RS.scoreSource = "musicxml";
   RS.currentScoreXml = xml;
   const el = document.getElementById("osmd-container")!;
   if (!RS.osmdAdapter) RS.osmdAdapter = new OsmdAdapter(el);
@@ -134,27 +169,39 @@ export function applyPendingBassTabForSong(sid: string): void {
   writeSessionState({ pendingTabBassForSongId: undefined, pendingTabBassText: undefined });
 }
 
+function updateRehearsalAutosaveStatus(): void {
+  const el = document.getElementById("rehearsal-autosave-status");
+  if (!el) return;
+  if (RS.scoreSaveInFlight) {
+    el.textContent = t("tabStatusSaving");
+    return;
+  }
+  el.textContent = RS.scoreDirty ? t("rehearsalAutosavePending") : t("rehearsalAutosaveSaved");
+}
+
 export function setScoreDirtyState(next: boolean): void {
   RS.scoreDirty = next;
-  if (!RS.scoreDirty && RS.scoreAutosaveTimer !== null) {
+  if (RS.scoreAutosaveTimer !== null) {
     window.clearTimeout(RS.scoreAutosaveTimer);
     RS.scoreAutosaveTimer = null;
   }
-  if (RS.scoreDirty && RS.scoreAutosaveTimer === null && !RS.scoreSaveInFlight) {
+  if (RS.scoreDirty && !RS.scoreSaveInFlight) {
     RS.scoreAutosaveTimer = window.setTimeout(() => {
       RS.scoreAutosaveTimer = null;
       void persistScore(true);
-    }, 1200);
+    }, 800);
   }
   const saveBtn = document.getElementById("btn-save-score") as HTMLButtonElement | null;
-  if (!saveBtn) return;
-  if (RS.scoreSaveInFlight) {
-    saveBtn.textContent = t("scoreSaveSaving");
-    saveBtn.disabled = true;
-    return;
+  if (saveBtn) {
+    if (RS.scoreSaveInFlight) {
+      saveBtn.textContent = t("scoreSaveSaving");
+      saveBtn.disabled = true;
+    } else {
+      saveBtn.disabled = false;
+      saveBtn.textContent = RS.scoreDirty ? t("scoreSaveDirty") : t("scoreSavePlain");
+    }
   }
-  saveBtn.disabled = false;
-  saveBtn.textContent = RS.scoreDirty ? t("scoreSaveDirty") : t("scoreSavePlain");
+  updateRehearsalAutosaveStatus();
 }
 
 export async function persistScore(silent = false): Promise<boolean> {
@@ -164,10 +211,13 @@ export async function persistScore(silent = false): Promise<boolean> {
     return false;
   }
   if (RS.scoreSaveInFlight) return false;
-  if (!RS.currentScoreXml.trim()) {
+  
+  const tabEditor = document.getElementById("tab-editor") as HTMLTextAreaElement | null;
+  if (!RS.currentScoreXml.trim() && !tabEditor?.value.trim()) {
     if (!silent) showToast(t("toastNoScoreSave"), "error", 2600);
     return false;
   }
+
   if (!RS.scoreDirty && silent) return true;
   if (RS.scoreAutosaveTimer !== null) {
     window.clearTimeout(RS.scoreAutosaveTimer);
@@ -175,35 +225,27 @@ export async function persistScore(silent = false): Promise<boolean> {
   }
   RS.scoreSaveInFlight = true;
   setScoreDirtyState(RS.scoreDirty);
+  if (!silent) setTabStatus(t("tabStatusSaving") || "Guardando...");
   try {
+    const { flushTabNotationMemorySync } = await import("./tab-notation-autosave");
+    flushTabNotationMemorySync();
     const tabEditor = document.getElementById("tab-editor") as HTMLTextAreaElement | null;
     const tabInstrument = document.getElementById("tab-instrument") as HTMLSelectElement | null;
-    if (tabEditor && tabInstrument) {
-      if (RS.notationViewMode === "tab") {
-        const tabRaw = tabEditor.value.trim();
-        if (tabRaw) {
-          const title = (document.getElementById("song-select") as HTMLSelectElement | null)?.selectedOptions?.[0]?.textContent || "Partitura";
-          RS.currentScoreXml = buildXmlFromTab(title, tabInstrument.value as TabInstrument, tabRaw);
-        }
-      } else if (RS.currentScoreXml.trim()) {
-        const out = buildTabFromXml(RS.currentScoreXml, tabInstrument.value as TabInstrument);
-        tabEditor.value = out.tabText;
-        tabInstrument.value = out.instrument;
-      }
-    }
     const trackId = getSelectedTrackId();
     if (trackId) {
       RS.currentScoreRevision = await putTrackMusicXml(trackId, RS.currentScoreXml, RS.currentScoreRevision);
       if (tabEditor && tabInstrument) {
-        RS.currentTabRevision = await putTrackTab(
+        const nextRev = await putTrackTab(
           trackId,
           tabEditor.value || "",
           tabInstrument.value || "guitar",
           RS.tabSections,
           RS.currentTabRevision,
         );
+        RS.currentTabRevision = nextRev;
       }
     } else {
+      // Fallback for song-level (legacy)
       await fetchOk(`${API_SONGS}/${sid}/musicxml`, {
         method: "PUT",
         credentials: "same-origin",
@@ -211,14 +253,19 @@ export async function persistScore(silent = false): Promise<boolean> {
         body: RS.currentScoreXml,
       });
     }
-    const durationSeconds = estimateSongDurationSecondsFromNotation(RS.currentScoreXml, RS.rehearsalBpm);
-    await fetchOk(`${API_SONGS}/${sid}`, {
-      method: "PATCH",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ duration_seconds: durationSeconds }),
-    });
+    await syncSongDurationFromNotation(sid);
+    
+    RS.scoreDirty = false;
     setScoreDirtyState(false);
+    if (!silent) setTabStatus(t("tabStatusSaved") || "Guardado");
+    writeSessionState({ tabDraftTrackId: undefined, tabDraftText: undefined });
+
+    // If we were in TAB mode and synced to Score, we should re-render OSMD 
+    // so that when the user switches back, it's already updated.
+    if (RS.osmdAdapter) {
+       void RS.osmdAdapter.loadScore(RS.currentScoreXml).then(() => RS.osmdAdapter?.render());
+    }
+
     if (!silent) showToast(t("toastScoreSaved"), "success", 2200);
     return true;
   } catch (err) {
@@ -233,7 +280,13 @@ export async function persistScore(silent = false): Promise<boolean> {
 
 export async function applyScoreZoom(): Promise<void> {
   RS.scoreZoom = clampScoreZoom(RS.scoreZoom);
-  if (RS.osmdAdapter) await RS.osmdAdapter.applyZoom(RS.scoreZoom);
+  if (RS.scoreOverlayVisible) {
+    void import("./score-measure-strip").then(({ refreshScoreMeasureStrip }) =>
+      refreshScoreMeasureStrip(),
+    );
+  } else if (RS.osmdAdapter) {
+    await RS.osmdAdapter.applyZoom(RS.scoreZoom);
+  }
   setElementTextById("dock-zoom", `${Math.round(RS.scoreZoom * 100)}%`);
   setElementTextById("score-zoom-inline", `${Math.round(RS.scoreZoom * 100)}%`);
   refreshScorePageUi();
@@ -262,41 +315,53 @@ export function refreshNotationCursorUi(): void {
   const range = document.getElementById("notation-cursor-range") as HTMLInputElement | null;
   const label = document.getElementById("notation-cursor-label") as HTMLElement | null;
   if (!range || !label) return;
-  if (RS.notationViewMode === "tab") {
-    const tabEditor = document.getElementById("tab-editor") as HTMLTextAreaElement | null;
-    const tabInstrument = document.getElementById("tab-instrument") as HTMLSelectElement | null;
-    const instrument = (tabInstrument?.value || "guitar") as TabInstrument;
-    const steps = Math.max(1, parseTabMatrix(tabEditor?.value || "", instrument).length);
-    const current = Math.max(1, Math.min(steps, Number(RS.tabCursorStep || 0) + 1));
+  const editor = RS.tabCanvasEditor as import("../osmd/TabEditorCanvas").TabEditorCanvas | null;
+  if (editor) {
+    const st = editor.getEditorStatus();
+    const total = Math.max(1, editor.getMeasureCount());
+    const current = Math.max(1, Math.min(total, st.measure));
     range.min = "1";
-    range.max = String(steps);
+    range.max = String(total);
     range.value = String(current);
-    label.textContent = t("scoreCursorStep", { current, total: steps });
+    label.textContent = t("scoreCursorMeasure", { current, total });
     return;
   }
-  const totalFromXml = Math.max(0, countMusicXmlMeasures(RS.currentScoreXml));
-  const total = Math.max(1, totalFromXml || RS.rehearsalTotalMeasures || 1);
-  const current = Math.max(1, Math.min(total, RS.osmdAdapter?.getCurrentMeasureNumber() || RS.displayedMeasure || 1));
+  const tabEditor = document.getElementById("tab-editor") as HTMLTextAreaElement | null;
+  const tabInstrument = document.getElementById("tab-instrument") as HTMLSelectElement | null;
+  const instrument = (tabInstrument?.value || "guitar") as TabInstrument;
+  const steps = Math.max(1, parseTabMatrix(tabEditor?.value || "", instrument).length);
+  const current = Math.max(1, Math.min(steps, Number(RS.tabCursorStep || 0) + 1));
   range.min = "1";
-  range.max = String(total);
+  range.max = String(steps);
   range.value = String(current);
-  label.textContent = t("scoreCursorMeasure", { current, total });
+  label.textContent = t("scoreCursorStep", { current, total: steps });
 }
 
 export function goToNotationCursorPosition(nextPos: number): void {
   const target = Math.max(1, Math.round(nextPos || 1));
-  if (RS.notationViewMode === "tab") {
-    const tabStepInput = document.getElementById("tab-step-input") as HTMLInputElement | null;
-    if (!tabStepInput) return;
-    tabStepInput.value = String(target);
-    tabStepInput.dispatchEvent(new Event("change"));
+  const editor = RS.tabCanvasEditor as import("../osmd/TabEditorCanvas").TabEditorCanvas | null;
+  if (editor) {
+    const total = Math.max(1, editor.getMeasureCount());
+    const safe = Math.max(1, Math.min(total, target));
+    editor.goToMeasure(safe);
+    updateMeasureDisplay(safe);
+    if (RS.scoreOverlayVisible) {
+      void import("./score-measure-strip").then(({ highlightScoreMeasure }) =>
+        highlightScoreMeasure(safe, { scroll: true }),
+      );
+    }
+    if (RS.lyricsOverlayVisible) {
+      void import("./lyrics-measure-strip").then(({ highlightLyricsMeasure }) =>
+        highlightLyricsMeasure(safe, { scroll: true }),
+      );
+    }
     refreshNotationCursorUi();
     return;
   }
-  const totalFromXml = Math.max(0, countMusicXmlMeasures(RS.currentScoreXml));
-  const total = Math.max(1, totalFromXml || RS.rehearsalTotalMeasures || 1);
-  const jumped = RS.osmdAdapter?.jumpToMeasure(target, total) ?? target;
-  updateMeasureDisplay(jumped);
+  const tabStepInput = document.getElementById("tab-step-input") as HTMLInputElement | null;
+  if (!tabStepInput) return;
+  tabStepInput.value = String(target);
+  tabStepInput.dispatchEvent(new Event("change"));
   refreshNotationCursorUi();
 }
 
@@ -311,10 +376,16 @@ function ensurePersistentWaveformHost(): HTMLElement {
 }
 
 export async function loadAudioFromUrl(url: string): Promise<void> {
+  const backingControls = document.getElementById("backing-controls");
   const scoreWaveform = document.getElementById("waveform");
   const waveformHost = scoreWaveform || ensurePersistentWaveformHost();
+  if (backingControls) backingControls.style.display = "";
   if (RS.wavesurfer) { RS.wavesurfer.destroy(); }
+  const { default: WaveSurfer } = await import("wavesurfer.js");
   RS.wavesurfer = WaveSurfer.create({ container: waveformHost, height: 100, waveColor: "rgba(139, 90, 158, 0.65)", progressColor: "rgba(212, 114, 168, 0.95)", url, normalize: true });
+  RS.wavesurfer.once("ready", () => {
+    if (RS.audioSpeed !== 1) RS.wavesurfer!.setPlaybackRate(RS.audioSpeed, true);
+  });
   RS.wavesurfer.on("timeupdate", () => {
     const t_now = RS.wavesurfer!.getCurrentTime(), d = RS.wavesurfer!.getDuration();
     setElementTextById("transport-time", `${formatTime(t_now)} / ${formatTime(d)}`); setElementTextById("dock-time", formatTime(t_now));
@@ -341,12 +412,8 @@ export function stopAutoScroll(button?: HTMLButtonElement | null): void {
   if (button) button.textContent = t("scoreAutoScroll");
 }
 
-export function pulseBeat(): void {
-  const pulse = document.getElementById("visual-pulse");
-  if (!pulse) return;
-  pulse.style.opacity = "0.2";
-  window.setTimeout(() => { pulse.style.opacity = "0"; }, 120);
-}
+/** @deprecated Screen flash removed — was distracting during editing. */
+export function pulseBeat(): void {}
 
 export function stopMetronome(button?: HTMLButtonElement | null): void {
   if (RS.metronomeTimer !== null) {
@@ -404,6 +471,7 @@ export function triggerMetronomeClick(accent: boolean): void {
 export function resolveTabSimPreset(instrument: TabInstrument, prefs: RehearsalPrefs): SimPreset {
   if (instrument === "bass") return prefs.tabSimPresetBass;
   if (instrument === "drums") return prefs.tabSimPresetDrums;
+  if (instrument === "harmonica") return "clean";
   return prefs.tabSimPresetGuitar;
 }
 
@@ -421,12 +489,12 @@ export function stopTabSimulation(button?: HTMLButtonElement | null, status?: st
   }
 }
 
-export function startTabSimulation(
+export async function startTabSimulation(
   raw: string,
   instrument: TabInstrument,
   settings: InstrumentSimSettings,
   button?: HTMLButtonElement | null
-): boolean {
+): Promise<boolean> {
   const matrix = parseTabMatrix(raw, instrument);
   if (!matrix.length) return false;
   if (!RS.audioContext) RS.audioContext = new AudioContext();
@@ -436,7 +504,7 @@ export function startTabSimulation(
   });
   RS.tabSimPlaying = true;
   if (button) button.textContent = button.id === "btn-notation-simulate" ? "■" : t("tabSimStopSimulator");
-  const started = RS.tabSimEngine.start(matrix, instrument, {
+  const started = await RS.tabSimEngine.start(matrix, instrument, {
     ...settings,
     onStep: (step) => {
       settings.onStep?.(step);
@@ -449,7 +517,17 @@ export function startTabSimulation(
     onState: (playing, message) => {
       RS.tabSimPlaying = playing;
       if (!playing && button) button.textContent = button.id === "btn-notation-simulate" ? "▶" : t("scoreTabSimulate");
-      setTabStatus(message);
+      
+      let localized = message;
+      if (message === "Loading...") localized = t("tabSimLoading");
+      else if (message === "Finished") localized = t("tabSimFinished");
+      else if (message === "Ready") localized = t("scoreTabReady");
+      else if (message.startsWith("Simulating")) {
+         const loop = message.includes("L");
+         localized = t("tabSimPlayingMsg") + (loop ? ` (${message.split(" · ")[1]})` : "");
+      }
+      
+      setTabStatus(localized);
     }
   });
   if (!started) {
@@ -461,15 +539,19 @@ export function startTabSimulation(
   return true;
 }
 
-export function startMetronome(button: HTMLButtonElement): void {
+export function startMetronome(button: HTMLButtonElement, skipCountIn = false): void {
   if (RS.metronomeTimer !== null) {
     stopMetronome(button);
     return;
   }
   button.textContent = t("scoreClickOn");
   setElementTextById("metronome-status", t("scoreClickOn"));
-  RS.metronomeCountInRemaining = 4;
-  setElementTextById("metronome-count", t("metronomeCountIn", { n: RS.metronomeCountInRemaining }));
+  if (skipCountIn) {
+    RS.metronomeCountInRemaining = 0;
+  } else {
+    RS.metronomeCountInRemaining = 4;
+    setElementTextById("metronome-count", t("metronomeCountIn", { n: RS.metronomeCountInRemaining }));
+  }
   const beatMs = 60000 / Math.max(40, RS.rehearsalBpm);
   RS.metronomeBeat = 0;
   RS.metronomeTimer = window.setInterval(() => {
@@ -486,7 +568,69 @@ export function startMetronome(button: HTMLButtonElement): void {
           : t("metronomeCountReady")
       );
     }
+    // BPM ramp: advance after every N bars (N*4 beats), ignoring count-in
+    if (RS.bpmRampActive && RS.metronomeCountInRemaining === 0) {
+      RS.bpmRampBeatCount += 1;
+      const beatsPerStep = RS.bpmRampBarsPerStep * 4;
+      if (RS.bpmRampBeatCount >= beatsPerStep) {
+        RS.bpmRampBeatCount = 0;
+        const newBpm = RS.rehearsalBpm + RS.bpmRampStep;
+        if (newBpm >= RS.bpmRampTarget) {
+          RS.rehearsalBpm = RS.bpmRampTarget;
+          RS.bpmRampActive = false;
+          refreshRehearsalControls();
+          updateRampUI();
+          // Restart metronome at target BPM
+          stopMetronome(button);
+          startMetronome(button, true);
+        } else {
+          RS.rehearsalBpm = newBpm;
+          refreshRehearsalControls();
+          updateRampUI();
+          stopMetronome(button);
+          startMetronome(button, true);
+        }
+      } else {
+        updateRampUI();
+      }
+    }
   }, beatMs);
+}
+
+export function updateRampUI(): void {
+  const progressEl = document.getElementById("bpm-ramp-progress");
+  if (!progressEl) return;
+  if (!RS.bpmRampActive) {
+    progressEl.style.display = "none";
+    return;
+  }
+  progressEl.style.display = "";
+  const clampedPct = Math.max(0, Math.min(100, (RS.rehearsalBpm / RS.bpmRampTarget) * 100));
+  const fill = progressEl.querySelector<HTMLElement>(".ramp-fill");
+  if (fill) fill.style.width = `${clampedPct}%`;
+  const label = progressEl.querySelector<HTMLElement>(".ramp-label");
+  if (label) label.textContent = `${RS.rehearsalBpm} → ${RS.bpmRampTarget} BPM`;
+}
+
+/** Sync teleprompter copy after lyrics timeline edits (no separate lyrics panel). */
+export function rerenderLyricsPanel(): void {
+  RS.teleprompterLyrics = formatLyricsForTeleprompter(RS.currentSongLyricsRaw);
+  RS.teleprompterController?.update({ content: RS.teleprompterLyrics });
+}
+
+function loadTransposePrefs(songId: string): void {
+  try {
+    const stored = localStorage.getItem(`riffbase:transpose:${songId}`);
+    RS.transposeOffset = stored !== null ? Number(stored) : 0;
+  } catch {
+    RS.transposeOffset = 0;
+  }
+}
+
+function saveTransposePrefs(songId: string): void {
+  try {
+    localStorage.setItem(`riffbase:transpose:${songId}`, String(RS.transposeOffset));
+  } catch { /* ignore */ }
 }
 
 export function closeTeleprompter(): void {
@@ -495,16 +639,36 @@ export function closeTeleprompter(): void {
 }
 
 export function openTeleprompter(): void {
+  const introCountIn = (document.getElementById("input-song-intro-count") as HTMLInputElement | null)?.value;
   void openStudioTeleprompter({
     title: RS.teleprompterTitle,
     content: RS.teleprompterLyrics,
+    songId: getSelectedSongId(),
+    arrangementId: RS.currentArrangementId,
     trackId: RS.currentTrackId || undefined,
+    initialCountIn: Number.parseInt(introCountIn || "0", 10) || 0,
+    bpm: RS.rehearsalBpm,
+    sections: RS.rehearsalSections,
     fallbackScoreXml: RS.currentScoreXml,
     fallbackTabText: RS.teleprompterTab,
     fallbackTabTitle: RS.teleprompterTabTitle || undefined,
     initialActiveSectionIndex: RS.teleprompterActiveSectionIndex,
     initialShowScore: true,
     initialShowTab: true,
+    transpose: {
+      enabled: true,
+      initialSemitones: RS.transposeOffset,
+      minSemitones: -12,
+      maxSemitones: 12,
+      onChangeContent: (semitones: number) => {
+        RS.transposeOffset = semitones;
+        saveTransposePrefs(getSelectedSongId());
+        rerenderLyricsPanel();
+        return formatLyricsForTeleprompter(RS.currentSongLyricsRaw);
+      },
+    },
+    renderSectionText: (text: string, semitones: number) =>
+      renderSectionTextWithChords(text, semitones),
     onClose: () => {
       RS.teleprompterController = null;
     },
@@ -518,6 +682,8 @@ export function openTeleprompter(): void {
 export function refreshRehearsalControls(): void {
   const bpmBadge = document.getElementById("bpm-badge");
   if (bpmBadge) bpmBadge.textContent = `${RS.rehearsalBpm} BPM`;
+  const bpmInput = document.getElementById("input-bpm-direct") as HTMLInputElement | null;
+  if (bpmInput) bpmInput.value = String(RS.rehearsalBpm);
 
   const sectionSelect = document.getElementById("sel-loop-section") as HTMLSelectElement | null;
   if (!sectionSelect) return;
@@ -599,7 +765,7 @@ export async function initSongLinkage(
     const preferredInstruments = await loadPreferredMemberInstruments();
     const visibleTracks =
       RS.memberModeEnabled && preferredInstruments.length
-        ? currentTracks.filter((tr) => preferredInstruments.includes(String(tr.instrument || "").trim().toLowerCase()))
+        ? currentTracks.filter((tr) => preferredInstruments.includes(String(tr.instrument || "").trim().toLowerCase()) || ["keyboard", "harmonica"].includes(String(tr.instrument).toLowerCase()))
         : currentTracks;
     const tracksForUi = visibleTracks.length ? visibleTracks : currentTracks;
     trackSelect.innerHTML = tracksForUi.map((tr) => {
@@ -615,6 +781,25 @@ export async function initSongLinkage(
     trackSelect.value = pickedTrack;
     RS.currentTrackId = pickedTrack;
     if (!pickedTrack) return;
+
+    // Load attached tab exchange file if available (non-blocking)
+    const song = await fetchJson<SongRow>(`${API_SONGS}/${sid}`, { credentials: "same-origin" }).catch(() => null);
+    if (song?.lyrics?.trim()) RS.currentSongLyricsRaw = song.lyrics;
+    if (song?.has_gp_file) {
+      try {
+        const gpResp = await fetch(`${API_SONGS}/${sid}/gpfile`, { credentials: "same-origin" });
+        if (gpResp.ok) {
+          const buf = await gpResp.arrayBuffer();
+          RS.gpFileBytes = new Uint8Array(buf);
+          void loadGpScore(RS.gpFileBytes);
+        }
+      } catch {
+        resetToCanvasTabView();
+      }
+    } else {
+      resetToCanvasTabView();
+    }
+
     const xmlPayload = await getTrackMusicXml(pickedTrack);
     const tabPayload = await getTrackTab(pickedTrack);
     RS.currentScoreRevision = xmlPayload.revision;
@@ -628,18 +813,54 @@ export async function initSongLinkage(
       setScoreDirtyState(false);
     }
     if (tabEditor && tabInstrument) {
-      tabEditor.value = tabPayload.tabText || "";
-      tabInstrument.value = (tabPayload.tabInstrument || "guitar");
-      tabInstrument.dispatchEvent(new Event("change"));
-        RS.teleprompterTab = buildTabForTeleprompter(RS.teleprompterLyrics, tabEditor.value, tabInstrument.value as TabInstrument);
-        RS.teleprompterTabTitle = `${t("scorePanelTab")} · ${tabInstrument.value.toUpperCase()}`;
-        RS.teleprompterController?.update({ tabText: RS.teleprompterTab, tabTitle: RS.teleprompterTabTitle });
+      const session = readSessionState();
+      const draftForTrack =
+        session.tabDraftTrackId === pickedTrack && session.tabDraftText?.trim()
+          ? session.tabDraftText
+          : "";
+      const serverTab = tabPayload.tabText?.trim() || "";
+      tabEditor.value = serverTab || draftForTrack || "";
+      const inst = (tabPayload.tabInstrument || "guitar") as TabInstrument;
+      tabInstrument.value = inst;
+      (RS.tabCanvasEditor as any)?.setInstrument(inst);
+      (RS.tabCanvasEditor as any)?.loadFromTextarea();
+      if (tabEditor.value.trim()) {
+        const { flushTabNotationMemorySync } = await import("./tab-notation-autosave");
+        flushTabNotationMemorySync();
+      } else if (xmlPayload.xml.trim()) {
+        reconcileNotationFromScoreXml();
+      }
+
+      const lyricsRaw = song?.lyrics?.trim() || RS.currentSongLyricsRaw || "[]";
+      if (lyricsRaw.trim() && lyricsRaw !== "[]") {
+        const { applyTabFromSongLyrics } = await import("../utils/lyrics-tab-sync");
+        const applied = applyTabFromSongLyrics({
+          tabEditor,
+          lyricsRaw,
+          instrument: inst,
+          tabCanvas: RS.tabCanvasEditor as import("../osmd/TabEditorCanvas").TabEditorCanvas | null,
+        });
+        if (applied) {
+          const { markTabNotationEdited, flushTabNotationMemorySync } = await import("./tab-notation-autosave");
+          markTabNotationEdited();
+          flushTabNotationMemorySync();
+          syncTabEditorToMusicXml();
+        }
+      }
+
+      RS.teleprompterTab = buildTabForTeleprompter(RS.currentSongLyricsRaw, tabEditor.value);
+      RS.teleprompterTabTitle = `${t("scorePanelTab")} · ${inst.toUpperCase()}`;
+      RS.teleprompterController?.update({ tabText: RS.teleprompterTab, tabTitle: RS.teleprompterTabTitle });
       setScoreDirtyState(false);
     }
     RS.tabCursorStep = 0;
-    refreshNotationCursorUi();
-    refreshNotationSectionSelector();
+    const instrument = (tabInstrument?.value || "guitar") as TabInstrument;
+    const lanes = tabOrderForInstrument(instrument);
+    RS.tabCursorLane = lanes[0] || "";
+    refreshNotationCursorUi();    refreshNotationSectionSelector();
     applyPendingBassTabForSong(sid);
+    renderArrangementTrackStrip();
+    syncTabInstrumentSelect();
   };
 
   const syncArrangementContext = async (sid: string, forceArrangementId?: string, forceTrackId?: string) => {
@@ -653,16 +874,17 @@ export async function initSongLinkage(
     RS.currentArrangementId = pickedArrangement;
     await syncTrackContext(sid, forceTrackId);
   };
-  let songs: any[] = [];
-  try { songs = await fetchJson<any[]>(API_SONGS, { credentials: "same-origin" }); } catch { }
+  let songs: SongRow[] = [];
+  try { songs = await fetchJson<SongRow[]>(API_SONGS, { credentials: "same-origin" }); } catch { }
   sel.innerHTML = `<option value="">${songs.length ? t("songChoose") : t("songEmpty")}</option>`;
   songs.forEach(s => { const o = document.createElement("option"); o.value = String(s.id); o.textContent = s.title; sel.appendChild(o); });
   sel.addEventListener("change", async () => {
-    const sid = sel.value; if (!sid) return;
+    const sid = sel.value; if (!sid) { writeSessionState({ songId: undefined } as any); updateSongGpAttachUi(false); return; }
+    if (RS.scoreDirty) await persistScore(true);
     errEl.textContent = t("scoreLoadingErr");
     if (btnPlay) btnPlay.disabled = true;
     stopAutoScroll(document.getElementById("btn-auto-scroll") as HTMLButtonElement | null);
-    stopMetronome(document.getElementById("btn-click-track") as HTMLButtonElement | null);
+    stopMetronome(document.getElementById("btn-tab-canvas-metro") as HTMLButtonElement | null);
     RS.sectionLoopEnabled = false;
     RS.activeSectionLoop = null;
     const loopBtn = document.getElementById("btn-loop-section");
@@ -672,22 +894,69 @@ export async function initSongLinkage(
       setTabStatus(t("tabStatusLoaded"));
       errEl.textContent = "";
       try {
-        const song = await fetchJson<any>(`${API_SONGS}/${sid}`, { credentials: "same-origin" });
+        const song = await fetchJson<SongRow>(`${API_SONGS}/${sid}`, { credentials: "same-origin" });
+        RS.currentSongLyricsRaw = song?.lyrics || "[]";
+        if (tabEditor && tabInstrument && RS.currentSongLyricsRaw.trim() && RS.currentSongLyricsRaw !== "[]") {
+          const inst = (tabInstrument.value || "guitar") as TabInstrument;
+          const { applyTabFromSongLyrics } = await import("../utils/lyrics-tab-sync");
+          const applied = applyTabFromSongLyrics({
+            tabEditor,
+            lyricsRaw: RS.currentSongLyricsRaw,
+            instrument: inst,
+            tabCanvas: RS.tabCanvasEditor as import("../osmd/TabEditorCanvas").TabEditorCanvas | null,
+          });
+          if (applied) {
+            const { markTabNotationEdited, flushTabNotationMemorySync } = await import("./tab-notation-autosave");
+            markTabNotationEdited();
+            flushTabNotationMemorySync();
+            syncTabEditorToMusicXml();
+          }
+        }
+        if (RS.lyricsOverlayVisible) {
+          const editor = RS.tabCanvasEditor as import("../osmd/TabEditorCanvas").TabEditorCanvas | null;
+          void import("./lyrics-measure-strip").then(
+            ({ loadLyricsTimelineFromRaw, refreshLyricsMeasureStrip }) => {
+              loadLyricsTimelineFromRaw(RS.currentSongLyricsRaw, editor?.getMeasureCount());
+              void refreshLyricsMeasureStrip();
+            },
+          );
+        }
+        RS.currentSongKeyCenter = song?.key_center || "";
+        RS.songToneAssets = Array.isArray(song?.tone_assets) ? song.tone_assets : [];
+        updateSongGpAttachUi(Boolean(song?.has_gp_file));
+        RS.selectedToneAssetId = "";
+        refreshToneSimSelect(tabInstrument?.value as TabInstrument | undefined);
         RS.rehearsalBpm = Math.max(40, Number.parseInt(String(song?.bpm ?? "120"), 10) || 120);
+        const countInBeats = Number(song?.intro_count_in ?? 0);
+        if (countInBeats > 0) playCountIn(RS.rehearsalBpm, countInBeats);
+
+        updateTechnicalHeader(song?.title || "...", song?.artist || "", song?.key_center || "", RS.rehearsalBpm);
+
+        // Load per-song transpose preference
+        loadTransposePrefs(sid);
+
         RS.rehearsalSections = buildSectionRanges(song?.lyrics);
         RS.rehearsalTotalMeasures = RS.rehearsalSections.length ? RS.rehearsalSections[RS.rehearsalSections.length - 1].endMeasure : 0;
         RS.teleprompterTitle = String(song?.title || sel.selectedOptions[0]?.textContent || t("teleNoSong"));
         RS.teleprompterLyrics = formatLyricsForTeleprompter(song?.lyrics);
+
+        rerenderLyricsPanel();
+
         if (tabEditor && tabInstrument) {
-          RS.teleprompterTab = buildTabForTeleprompter(song?.lyrics, tabEditor.value, tabInstrument.value as TabInstrument);
+          RS.teleprompterTab = buildTabForTeleprompter(song?.lyrics, tabEditor.value);
           RS.teleprompterTabTitle = `${t("scorePanelTab")} · ${tabInstrument.value.toUpperCase()}`;
         }
       RS.teleprompterController?.update({ title: RS.teleprompterTitle, content: RS.teleprompterLyrics, tabText: RS.teleprompterTab, tabTitle: RS.teleprompterTabTitle, activeSectionIndex: RS.teleprompterActiveSectionIndex });
       } catch {
         RS.rehearsalBpm = 120;
+        updateTechnicalHeader(String(sel.selectedOptions[0]?.textContent || "..."), "", "", 120);
         RS.rehearsalSections = [];
         RS.rehearsalTotalMeasures = 0;
         RS.teleprompterTitle = String(sel.selectedOptions[0]?.textContent || t("teleNoSong"));
+        RS.currentSongLyricsRaw = "[]";
+        RS.currentSongKeyCenter = "";
+        updateSongGpAttachUi(false);
+        RS.transposeOffset = 0;
         RS.teleprompterLyrics = t("teleLyricsError");
         RS.teleprompterController?.update({ title: RS.teleprompterTitle, content: RS.teleprompterLyrics, tabText: RS.teleprompterTab, tabTitle: RS.teleprompterTabTitle, activeSectionIndex: RS.teleprompterActiveSectionIndex });
       }
@@ -700,7 +969,7 @@ export async function initSongLinkage(
       }
       const r_rec = await fetch(API_RECORDINGS(sid), { credentials: "same-origin" });
       if (r_rec.ok) {
-        const recs = await r_rec.json(); const pref = recs.find((rx: any) => rx.is_preferred) || recs[0];
+        const recs: RecordingRow[] = await r_rec.json(); const pref = recs.find((rx) => rx.is_preferred) || recs[0];
         if (pref) { loadAudioFromUrl(pref.url); if (btnPlay) btnPlay.disabled = false; (document.getElementById("dock-play") as any).disabled = false; }
       }
       updateMeasureDisplay(RS.osmdAdapter?.getCurrentMeasureNumber() ?? null);
@@ -712,6 +981,7 @@ export async function initSongLinkage(
   arrangementSelect?.addEventListener("change", async () => {
     const sid = sel.value;
     if (!sid) return;
+    if (RS.scoreDirty) await persistScore(true);
     RS.currentArrangementId = arrangementSelect.value;
     await syncTrackContext(sid);
     writeSessionState({ arrangementId: RS.currentArrangementId } as any);
@@ -719,21 +989,13 @@ export async function initSongLinkage(
   trackSelect?.addEventListener("change", async () => {
     const sid = sel.value;
     if (!sid) return;
+    if (RS.scoreDirty) await persistScore(true);
     await syncTrackContext(sid, trackSelect.value);
     writeSessionState({ trackId: RS.currentTrackId } as any);
   });
-  const memberModeBtn = document.getElementById("btn-member-mode") as HTMLButtonElement | null;
-  const refreshMemberModeUi = () => {
-    if (!memberModeBtn) return;
-    memberModeBtn.classList.toggle("btn-primary", RS.memberModeEnabled);
-    memberModeBtn.classList.toggle("btn-ghost", !RS.memberModeEnabled);
-    memberModeBtn.textContent = RS.memberModeEnabled ? "Modo ensayo: ON" : "Modo ensayo";
-    if (btnArrangementNew) btnArrangementNew.disabled = RS.memberModeEnabled;
-    if (btnTrackNew) btnTrackNew.disabled = RS.memberModeEnabled;
-  };
-  memberModeBtn?.addEventListener("click", async () => {
+  bindMemberModeControl(async () => {
     setMemberRehearsalMode(!RS.memberModeEnabled);
-    writeSessionState({ memberModeEnabled: RS.memberModeEnabled } as any);
+    writeSessionState({ memberModeEnabled: RS.memberModeEnabled } as Parameters<typeof writeSessionState>[0]);
     refreshMemberModeUi();
     const sid = sel.value;
     if (!sid) return;
@@ -768,6 +1030,7 @@ export async function initSongLinkage(
         { value: "bass", label: t("songTrackInstrumentBass") },
         { value: "drums", label: t("songTrackInstrumentDrums") },
         { value: "keyboard", label: t("songTrackInstrumentKeyboard") },
+        { value: "harmonica", label: "Armónica" },
         { value: "other", label: t("songTrackInstrumentOther") },
       ],
       labelPlaceholder: t("songTrackModalNamePlaceholder"),
@@ -781,6 +1044,28 @@ export async function initSongLinkage(
     const label = (trackDraft.label || `${instrument} ${instrumentCount}`) || undefined;
     const tid = await createArrangementTrack(aid, instrument, label);
     await syncTrackContext(sid, String(tid));
+  });
+
+  const bpmInputDirect = document.getElementById("input-bpm-direct") as HTMLInputElement | null;
+  bpmInputDirect?.addEventListener("change", async () => {
+    const val = Number.parseInt(bpmInputDirect.value, 10);
+    if (!Number.isFinite(val) || val < 40 || val > 280) {
+       bpmInputDirect.value = String(RS.rehearsalBpm);
+       return;
+    }
+    RS.rehearsalBpm = val;
+    refreshRehearsalControls();
+    
+    const sid = getSelectedSongId();
+    if (sid) {
+       await fetchOk(`${API_SONGS}/${sid}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ bpm: RS.rehearsalBpm }),
+          credentials: "same-origin"
+       });
+       await syncSongDurationFromNotation(sid);
+    }
   });
 }
 
@@ -798,9 +1083,8 @@ export function ensureContextMenuUnlocked(): void {
 }
 
 export function resetStudioTransientUi(): void {
+  // We no longer stop metronome or recording here to allow persistence
   stopAutoScroll();
-  stopMetronome();
-  stopTuningTone();
   stopTabSimulation();
   RS.paintTabSimStepRuler = null;
   closeTeleprompter();
@@ -808,53 +1092,66 @@ export function resetStudioTransientUi(): void {
   RS.detachScoreShortcuts = null;
 }
 
-export function applyPersistedScoreZoom(session: { zoom?: number }): void {
-  if (typeof session.zoom === "number" && Number.isFinite(session.zoom)) {
-    RS.scoreZoom = session.zoom;
-  }
-  RS.scoreZoom = clampScoreZoom(RS.scoreZoom);
-}
-
-export function playGlobalAudioInDock(url: string, label: string): void {
-  if (!url) return;
-  if (isYoutubeUrl(url)) {
-    const started = playYoutubeInMiniPlayer(url, label);
-    if (!started) return;
-    const dock = document.querySelector(".transport-dock") as HTMLElement;
-    if (dock) dock.style.display = "flex";
-    setElementTextById("dock-song", label);
-    setElementTextById("dock-rec", t("dockPlaying", { label }));
-    setElementTextById("dock-time", "YouTube");
-    return;
-  }
-  const startedExternal = playInExternalAudioWindow(url, label);
-  if (startedExternal) {
-    if (RS.wavesurfer) {
-      RS.wavesurfer.destroy();
-      RS.wavesurfer = undefined;
-    }
-    const dock = document.querySelector(".transport-dock") as HTMLElement;
-    if (dock) dock.style.display = "flex";
-    setElementTextById("dock-song", label);
-    setElementTextById("dock-rec", t("dockPlaying", { label }));
-    setElementTextById("dock-time", "External");
-    return;
-  }
-  void loadAudioFromUrl(url);
-  const dock = document.querySelector(".transport-dock") as HTMLElement;
-  if (dock) dock.style.display = "flex";
-  setElementTextById("dock-song", label);
-  setElementTextById("dock-rec", t("dockPlaying", { label }));
-  RS.wavesurfer?.once("ready", () => RS.wavesurfer?.play());
-}
-
-export function dockWavesurferPlayPause(): void {
-  if (toggleYoutubeMiniPlayerPlayback()) return;
-  RS.wavesurfer?.playPause();
-}
 
 export async function bumpScoreZoomAndApply(delta: number): Promise<void> {
   RS.scoreZoom = clampScoreZoom(RS.scoreZoom + delta);
   await applyScoreZoom();
 }
 
+export function playCountIn(bpm: number, beats: number): void {
+  if (beats <= 0 || bpm <= 0) return;
+  if (!RS.audioContext) RS.audioContext = new AudioContext();
+  const ctx = RS.audioContext;
+  const ms = (60 / bpm) * 1000;
+  let fired = 0;
+  const fireClick = () => {
+    const osc = ctx.createOscillator();
+    const env = ctx.createGain();
+    osc.frequency.setValueAtTime(fired === 0 ? 1200 : 900, ctx.currentTime);
+    env.gain.setValueAtTime(0.15, ctx.currentTime);
+    env.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.05);
+    osc.connect(env);
+    env.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.05);
+    fired += 1;
+    if (fired < beats) setTimeout(fireClick, ms);
+  };
+  fireClick();
+}
+
+export {
+  setMemberRehearsalMode,
+  refreshMemberModeUi,
+  applyScoreWorkspaceChrome,
+  initMobileScorePerformMode,
+} from "./rehearsal-member-mode";
+
+export {
+  resetToCanvasTabView,
+  activateGpTabView,
+  activateCanvasTabView,
+  switchToGpTabView,
+  refreshAlphaTabControls,
+  loadGpScore,
+  setScoreOverlayVisible,
+  switchNotationView,
+  toggleScoreOverlay,
+  syncTabEditorToMusicXml,
+  resolveTabRawForConversion,
+  convertTabRawToMusicXml,
+  getActiveTabSurface,
+} from "./notation-view";
+
+export {
+  playGlobalAudioInDock,
+  jumpToRehearsalMark,
+  syncDockPlayIcon,
+  seekGlobalAudio,
+  dockWavesurferPlayPause,
+  toggleMetronome,
+  setPlaybackSpeed,
+  setLoopA,
+  setLoopB,
+  clearLoop,
+} from "./rehearsal-dock-audio";

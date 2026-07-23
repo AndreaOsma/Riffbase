@@ -9,13 +9,14 @@ import {
   applyScoreZoom,
   dockWavesurferPlayPause,
   loadAudioFromUrl,
+  persistScore,
   pulseBeat,
-  startMetronome,
   stopAutoScroll,
   stopTuningTone,
   playTuningTone,
   updateMeasureDisplay,
 } from "./rehearsal-session";
+import { toggleTabCanvasMetronome } from "./tab-practice-tools";
 
 /** Section jump/loop, auto-scroll, save, local audio, tuning, global score shortcuts. */
 export function registerScoreRehearsalAuxListeners(opts: { bp: HTMLButtonElement | null }): void {
@@ -73,6 +74,9 @@ export function registerScoreRehearsalAuxListeners(opts: { bp: HTMLButtonElement
       updateMeasureDisplay(RS.osmdAdapter.nextMeasure());
     }, measureMs);
   });
+  document.getElementById("btn-save-score")?.addEventListener("click", () => {
+    void persistScore(false);
+  });
   document.getElementById("file-audio")?.addEventListener("change", (evt: Event) => {
     const input = evt.target as HTMLInputElement;
     const file = input.files?.[0];
@@ -89,6 +93,7 @@ export function registerScoreRehearsalAuxListeners(opts: { bp: HTMLButtonElement
   const scoreKeydown = (ev: KeyboardEvent) => {
     const target = ev.target as HTMLElement | null;
     if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) return;
+    if (target?.closest("#tab-canvas-view, .notation-measures-board, .tab-measure-hitlayer, #tab-canvas-editor")) return;
     if (ev.key === "[") { ev.preventDefault(); updateMeasureDisplay(RS.osmdAdapter?.previousMeasure() ?? null); }
     if (ev.key === "]") { ev.preventDefault(); updateMeasureDisplay(RS.osmdAdapter?.nextMeasure() ?? null); }
     if (ev.key === "+" || ev.key === "=") { ev.preventDefault(); RS.scoreZoom += 0.1; void applyScoreZoom(); }
@@ -97,8 +102,8 @@ export function registerScoreRehearsalAuxListeners(opts: { bp: HTMLButtonElement
     if (ev.key.toLowerCase() === "p") { ev.preventDefault(); dockWavesurferPlayPause(); }
     if (ev.key.toLowerCase() === "m") {
       ev.preventDefault();
-      const btn = document.getElementById("btn-click-track") as HTMLButtonElement | null;
-      if (btn) startMetronome(btn);
+      const btn = document.getElementById("btn-tab-canvas-metro") as HTMLButtonElement | null;
+      if (btn) toggleTabCanvasMetronome(btn);
     }
   };
   document.addEventListener("keydown", scoreKeydown);

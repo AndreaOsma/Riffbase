@@ -80,7 +80,7 @@ class TranscriptionOptionalTests(unittest.TestCase):
 
     def test_api_transcribe_route(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
-        os.environ["STUDIO_DB_PATH"] = str(Path(self.tmp.name) / "studio.db")
+        os.environ["RIFFBASE_DB_PATH"] = str(Path(self.tmp.name) / "riffbase.db")
         if str(BACKEND_DIR) not in sys.path:
             sys.path.insert(0, str(BACKEND_DIR))
         sys.modules.pop("app", None)

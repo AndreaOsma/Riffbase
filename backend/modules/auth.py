@@ -1,9 +1,10 @@
-"""Cloudflare Access identity, roles, and member upsert helpers."""
+"""Cloudflare Access identity, roles, member upsert, and native session helpers."""
 from __future__ import annotations
 
 import re
+import secrets as _secrets
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from flask import abort, request
 
@@ -15,6 +16,150 @@ from modules.db import db, get_setting, now_iso
 from modules.settings_io import parse_setting_bool
 from modules.validation import ensure_size
 
+SESSION_COOKIE = "riffbase_session"
+SESSION_DAYS = 30
+
+
+# ---------------------------------------------------------------------------
+# Native session helpers
+# ---------------------------------------------------------------------------
+
+def _cleanup_expired_sessions(conn: sqlite3.Connection) -> None:
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    conn.execute("DELETE FROM auth_sessions WHERE expires_at < ?", (now,))
+
+
+def create_session(member_id: int) -> str:
+    token = _secrets.token_hex(32)
+    now = now_iso()
+    expires = (datetime.now(timezone.utc) + timedelta(days=SESSION_DAYS)).strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
+    with db() as conn:
+        _cleanup_expired_sessions(conn)
+        conn.execute(
+            "INSERT INTO auth_sessions (token, member_id, created_at, last_used_at, expires_at)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (token, member_id, now, now, expires),
+        )
+    return token
+
+
+def delete_session(token: str) -> None:
+    with db() as conn:
+        conn.execute("DELETE FROM auth_sessions WHERE token = ?", (token,))
+
+
+def get_member_from_session(token: str) -> sqlite3.Row | None:
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    with db() as conn:
+        row = conn.execute(
+            "SELECT m.id, m.email, m.name, m.role, m.active"
+            " FROM auth_sessions s JOIN band_members m ON m.id = s.member_id"
+            " WHERE s.token = ? AND s.expires_at > ?",
+            (token, now),
+        ).fetchone()
+        if row is None:
+            return None
+        conn.execute(
+            "UPDATE auth_sessions SET last_used_at = ? WHERE token = ?", (now, token)
+        )
+        return row
+
+
+# ---------------------------------------------------------------------------
+# Identity resolution
+# ---------------------------------------------------------------------------
+
+def get_current_member() -> sqlite3.Row | None:
+    # 1. Native session cookie
+    token = (request.cookies.get(SESSION_COOKIE) or "").strip()
+    if token:
+        member = get_member_from_session(token)
+        if member is not None:
+            return member
+    # 2. Cloudflare Access header — match primary email or alt_email
+    email = (request.headers.get("Cf-Access-Authenticated-User-Email") or "").strip().lower()
+    if not email:
+        return None
+    with db() as conn:
+        row = conn.execute(
+            "SELECT id, email, name, role, active FROM band_members WHERE email = ?",
+            (email,),
+        ).fetchone()
+        if row is not None:
+            return row
+        # Fall back to any registered alternative email
+        return conn.execute(
+            """
+            SELECT m.id, m.email, m.name, m.role, m.active
+            FROM band_members m
+            INNER JOIN band_member_alt_emails ae ON ae.member_id = m.id
+            WHERE lower(trim(ae.email)) = ?
+            LIMIT 1
+            """,
+            (email,),
+        ).fetchone()
+
+
+def member_display_label(member: sqlite3.Row | dict | None) -> str:
+    """Preferred label for UI: member name, then primary email."""
+    if member is None:
+        return ""
+    if isinstance(member, dict):
+        name = str(member.get("name") or "").strip()
+        if name:
+            return name
+        return str(member.get("email") or "").strip()
+    name = str(member["name"] or "").strip()
+    if name:
+        return name
+    return str(member["email"] or "").strip()
+
+
+def resolve_history_author_display(conn: sqlite3.Connection, author_raw: str | None) -> str:
+    """Map stored history author (often login email / alt_email) to member display name."""
+    text = str(author_raw or "").strip()
+    if not text or text.lower() in {"studio", "system"}:
+        return text
+    if "@" not in text:
+        return text
+    email = text.lower()
+    row = conn.execute(
+        """
+        SELECT m.name
+        FROM band_members m
+        WHERE lower(trim(m.email)) = ?
+           OR EXISTS (
+             SELECT 1 FROM band_member_alt_emails ae
+             WHERE ae.member_id = m.id AND lower(trim(ae.email)) = ?
+           )
+        LIMIT 1
+        """,
+        (email, email),
+    ).fetchone()
+    if row:
+        name = str(row["name"] or "").strip()
+        if name:
+            return name
+    return text
+
+
+def history_author_from_request() -> str:
+    """Author string stored on lyrics version history — member name when known."""
+    member = get_current_member()
+    if member is not None:
+        label = member_display_label(member)
+        if label:
+            return label
+    header = (request.headers.get("Cf-Access-Authenticated-User-Email") or "").strip()
+    data = request.get_json(silent=True) or {}
+    return header or str(data.get("author") or "").strip() or "studio"
+
+
+# ---------------------------------------------------------------------------
+# Role helpers
+# ---------------------------------------------------------------------------
 
 def normalize_role(value: str | None) -> str:
     role = (value or "member").strip().lower()
@@ -36,7 +181,7 @@ def upsert_member(
     """Return (created, was_updated). For existing rows, was_updated is only True if data (or last_seen) actually changed.
 
     *bump_last_seen* False: used by Access directory sync; does not set last_seen and skips UPDATE if nothing
-    (name, role, active, cf id, source) would change—so bulk sync does not report fake “updated” for every user.
+    (name, role, active, cf id, source) would change—so bulk sync does not report fake "updated" for every user.
     """
     email_norm = (email or "").strip().lower()
     if not email_norm:
@@ -55,7 +200,6 @@ def upsert_member(
             rid = int(row["id"])
             old_name, old_role = row["name"], row["role"]
             old_active, old_cf, old_src = int(row["active"] or 0), row["cf_user_id"], row["source"]
-            # Effective UPDATE result (COALESCE in SQL) to decide whether to touch the row without bumping last_seen
             eff_name: str | None
             if name is not None:
                 eff_name = (str(name).strip() or None)
@@ -82,6 +226,10 @@ def upsert_member(
             )
             if data_same and not bump_last_seen:
                 return False, False
+            if int(active) == 1 and old_active != 1:
+                from modules.entitlements import assert_can_add_active_member
+
+                assert_can_add_active_member(conn, exclude_member_id=rid)
             n_ls = now
             if bump_last_seen:
                 conn.execute(
@@ -99,6 +247,10 @@ def upsert_member(
                 )
             return False, True
         insert_role = role_norm or "member"
+        if int(active) == 1:
+            from modules.entitlements import assert_can_add_active_member
+
+            assert_can_add_active_member(conn)
         conn.execute(
             "INSERT INTO band_members (email, name, role, active, cf_user_id, source, last_seen_at, created_at, updated_at)"
             " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -107,19 +259,26 @@ def upsert_member(
         return True, False
 
 
+# ---------------------------------------------------------------------------
+# Auth guards
+# ---------------------------------------------------------------------------
+
 def require_active_non_viewer() -> None:
-    email = (request.headers.get("Cf-Access-Authenticated-User-Email") or "").strip().lower()
-    if not email:
+    member = get_current_member()
+    if not member:
         abort(403, description="member role required")
-    with db() as conn:
-        row = conn.execute(
-            "SELECT role, active FROM band_members WHERE email = ?",
-            (email,),
-        ).fetchone()
-    if not row or int(row["active"] or 0) != 1:
+    if int(member["active"] or 0) != 1:
         abort(403, description="inactive or unknown member")
-    if row["role"] == "viewer":
+    if member["role"] == "viewer":
         abort(403, description="read-only member cannot modify this resource")
+
+
+def require_admin_or_manager() -> None:
+    member = get_current_member()
+    if not member or int(member["active"] or 0) != 1:
+        abort(403, description="active member required")
+    if str(member["role"] or "").strip().lower() not in {"admin", "manager"}:
+        abort(403, description="admin or manager role required to manage members")
 
 
 def require_saas_pro_grants_operator() -> None:
@@ -140,15 +299,8 @@ def require_admin_or_bootstrap_settings() -> None:
     if admin_n == 0:
         require_active_non_viewer()
         return
-    email = (request.headers.get("Cf-Access-Authenticated-User-Email") or "").strip().lower()
-    if not email:
-        abort(403, description="admin role required")
-    with db() as conn:
-        row = conn.execute(
-            "SELECT role, active FROM band_members WHERE email = ?",
-            (email,),
-        ).fetchone()
-    if not row or int(row["active"] or 0) != 1 or row["role"] != "admin":
+    member = get_current_member()
+    if not member or int(member["active"] or 0) != 1 or member["role"] != "admin":
         abort(403, description="admin role required")
 
 
@@ -225,17 +377,57 @@ def is_grant_active_now(active_flag: int, starts_at: str | None, ends_at: str | 
     return True
 
 
-def get_current_member() -> sqlite3.Row | None:
-    email = (request.headers.get("Cf-Access-Authenticated-User-Email") or "").strip().lower()
-    if not email:
-        return None
-    with db() as conn:
-        return conn.execute(
-            "SELECT id, email, role, active FROM band_members WHERE email = ?",
-            (email,),
-        ).fetchone()
-
-
 def role_permission_flag(conn: sqlite3.Connection, key: str, default: bool) -> bool:
     raw = get_setting(conn, key)
     return parse_setting_bool(raw, default)
+
+
+def social_acl_for_request(conn: sqlite3.Connection) -> dict[str, bool]:
+    """Social networks: read feed (all active), publish posts, manage OAuth integration."""
+    denied = {"read": False, "publish": False, "manage": False}
+    member = get_current_member()
+    if not member or int(member["active"] or 0) != 1:
+        return denied
+    role = str(member["role"] or "member").strip().lower()
+    admin_n = count_active_admins(conn)
+    bootstrap = admin_n == 0
+
+    if role == "admin":
+        return {"read": True, "publish": True, "manage": True}
+
+    if bootstrap:
+        manage = role != "viewer"
+        publish = manage and (
+            (
+                role == "manager"
+                and role_permission_flag(
+                    conn, "advanced.role_permissions.manager_can_publish_social", False
+                )
+            )
+            or (
+                role == "member"
+                and role_permission_flag(
+                    conn, "advanced.role_permissions.member_can_publish_social", False
+                )
+            )
+        )
+        return {"read": True, "publish": publish, "manage": manage}
+
+    publish = (role == "manager" and role_permission_flag(
+        conn, "advanced.role_permissions.manager_can_publish_social", False
+    )) or (role == "member" and role_permission_flag(
+        conn, "advanced.role_permissions.member_can_publish_social", False
+    ))
+    return {"read": True, "publish": publish, "manage": False}
+
+
+def require_social_publish(conn: sqlite3.Connection) -> None:
+    acl = social_acl_for_request(conn)
+    if not acl.get("publish"):
+        abort(403, description="social publish permission required")
+
+
+def require_social_manage(conn: sqlite3.Connection) -> None:
+    acl = social_acl_for_request(conn)
+    if not acl.get("manage"):
+        abort(403, description="social integration manage permission required")

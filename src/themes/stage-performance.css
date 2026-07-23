@@ -1,0 +1,196 @@
+/* Setlist stage mode — fixed palette; ignores app theme / branding inline vars. */
+
+.performance-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(0.75rem, 3vw, 1.5rem);
+  color-scheme: dark;
+  isolation: isolate;
+  color: #f4f4f5;
+  background: #09090b;
+}
+
+.performance-dialog {
+  width: min(980px, 100%);
+  max-height: min(92vh, 900px);
+  overflow: auto;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 12px;
+  background: #1f1f23;
+  padding: clamp(1rem, 2.5vw, 1.35rem) clamp(1.1rem, 3vw, 1.5rem);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+  color: #f4f4f5;
+}
+
+/* Beat global theme tokens (html inline branding, day mode). */
+.performance-overlay p,
+.performance-overlay .performance-meta,
+.performance-overlay .performance-note,
+.performance-overlay .performance-transition,
+.performance-overlay .performance-footer {
+  color: #d4d4d8 !important;
+}
+
+.performance-overlay .performance-meta,
+.performance-overlay .performance-footer {
+  color: #a1a1aa !important;
+}
+
+.performance-overlay .performance-note,
+.performance-overlay .performance-transition {
+  color: #f4f4f5 !important;
+}
+
+.performance-dialog > h2 {
+  margin: 0.35rem 0 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: #d4d4d8;
+}
+
+.performance-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.performance-kicker {
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: #fb7185;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.performance-main {
+  display: grid;
+  gap: 0.75rem;
+  margin-top: 0.65rem;
+}
+
+.performance-main h1 {
+  margin: 0;
+  font-size: clamp(1.75rem, 4vw, 2.75rem);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+  color: #fafafa;
+}
+
+.performance-index {
+  color: #fb7185;
+  font-size: 0.9rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.performance-meta {
+  margin: 0;
+  font-size: 0.92rem;
+  line-height: 1.45;
+}
+
+.performance-note {
+  margin: 0;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  padding: 0.55rem 0.7rem;
+  background: rgba(255, 255, 255, 0.05);
+  font-size: 0.9rem;
+}
+
+.performance-transition {
+  margin: 0;
+  border: 1px solid rgba(251, 113, 133, 0.35);
+  border-radius: 8px;
+  padding: 0.6rem 0.85rem;
+  background: rgba(225, 29, 72, 0.12);
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+
+.performance-lyrics {
+  margin: 0.35rem 0 0;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  padding: 0.85rem 1rem;
+  background: #27272a;
+  color: #f4f4f5;
+  white-space: pre-wrap;
+  line-height: 1.5;
+  font-family: inherit;
+  font-size: clamp(0.95rem, 2.2vw, 1.05rem);
+  max-height: min(34vh, 320px);
+  overflow: auto;
+}
+
+.performance-actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 0.5rem;
+}
+
+.performance-footer {
+  margin-top: 1rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  font-size: 0.88rem;
+}
+
+.performance-footer strong {
+  color: #fafafa;
+  font-weight: 600;
+}
+
+.performance-overlay .label-muted,
+.performance-overlay span.label-muted {
+  display: inline;
+  margin: 0;
+  font-size: 0.82rem;
+  color: #a1a1aa !important;
+}
+
+.performance-overlay .btn-primary,
+.performance-overlay button.primary {
+  background: #e11d48;
+  color: #fff;
+  border: 1px solid transparent;
+  box-shadow: none;
+}
+
+.performance-overlay .btn-primary:hover,
+.performance-overlay button.primary:hover {
+  background: #be123c;
+}
+
+.performance-overlay .btn-ghost,
+.performance-overlay button:not(.primary):not(.btn-primary),
+.performance-overlay a.btn {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #f4f4f5;
+  text-decoration: none;
+}
+
+.performance-overlay .btn-ghost:hover,
+.performance-overlay button:not(.primary):not(.btn-primary):hover,
+.performance-overlay a.btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.22);
+  color: #fff;
+}
+
+html[data-stage-mode="1"] {
+  overflow: hidden;
+}
+
+html[data-stage-mode="1"] #app {
+  pointer-events: none;
+}

@@ -1,9 +1,10 @@
 """Branding and advanced settings read/parse helpers (uses DB rows)."""
 from __future__ import annotations
 
+import json
 import sqlite3
 
-from modules.constants import APP_RUNTIME, STUDIO_BAND_NAME
+from modules.constants import APP_RUNTIME, RIFFBASE_BAND_NAME
 from modules.db import get_setting
 
 
@@ -27,7 +28,7 @@ def parse_setting_int(raw: str | None, fallback: int, min_value: int, max_value:
     return max(min_value, min(max_value, value))
 
 
-def read_branding_settings(conn: sqlite3.Connection) -> dict[str, str]:
+def read_branding_settings(conn: sqlite3.Connection) -> dict[str, object]:
     band_name_override = get_setting(conn, "branding.band_name")
     brand_title_override = get_setting(conn, "branding.brand_title")
     favicon_emoji = get_setting(conn, "branding.favicon_emoji")
@@ -35,8 +36,22 @@ def read_branding_settings(conn: sqlite3.Connection) -> dict[str, str]:
     theme_preset = get_setting(conn, "branding.theme_preset")
     theme_custom_json = get_setting(conn, "branding.theme_custom_json")
     instagram_embed_url = get_setting(conn, "branding.instagram_embed_url")
-    effective_band_name = (band_name_override or "").strip() or STUDIO_BAND_NAME
+    band_lore = get_setting(conn, "branding.band_lore")
+    effective_band_name = (band_name_override or "").strip() or RIFFBASE_BAND_NAME
     effective_brand_title = (brand_title_override or "").strip() or effective_band_name
+    band_switcher_raw = (get_setting(conn, "branding.band_switcher_json") or "").strip()
+    band_switcher: list[dict[str, str]] = []
+    try:
+        if band_switcher_raw:
+            parsed = json.loads(band_switcher_raw)
+            if isinstance(parsed, list):
+                band_switcher = [
+                    {"name": str(item.get("name") or "").strip(), "url": str(item.get("url") or "").strip()}
+                    for item in parsed
+                    if isinstance(item, dict) and str(item.get("url") or "").strip().startswith("http")
+                ]
+    except Exception:
+        pass
     return {
         "band_name": effective_band_name,
         "brand_title": effective_brand_title,
@@ -45,6 +60,8 @@ def read_branding_settings(conn: sqlite3.Connection) -> dict[str, str]:
         "theme_preset": (theme_preset or "").strip() or "dark",
         "theme_custom_json": (theme_custom_json or "").strip(),
         "instagram_embed_url": (instagram_embed_url or "").strip(),
+        "band_lore": (band_lore or "").strip(),
+        "band_switcher": band_switcher,
     }
 
 
@@ -94,6 +111,12 @@ def read_advanced_settings(conn: sqlite3.Connection) -> dict[str, object]:
             "member_can_edit_setlists": parse_setting_bool(
                 get_setting(conn, "advanced.role_permissions.member_can_edit_setlists"), True
             ),
+            "member_can_publish_social": parse_setting_bool(
+                get_setting(conn, "advanced.role_permissions.member_can_publish_social"), False
+            ),
+            "manager_can_publish_social": parse_setting_bool(
+                get_setting(conn, "advanced.role_permissions.manager_can_publish_social"), False
+            ),
         },
         "module_visibility": {
             "hide_scores": parse_setting_bool(
@@ -105,6 +128,24 @@ def read_advanced_settings(conn: sqlite3.Connection) -> dict[str, object]:
             "logo_dark_url": (get_setting(conn, "advanced.branding_extended.logo_dark_url") or "").strip(),
             "og_image_url": (get_setting(conn, "advanced.branding_extended.og_image_url") or "").strip(),
             "legal_footer": (get_setting(conn, "advanced.branding_extended.legal_footer") or "").strip(),
+        },
+        "errors": {
+            "generic_title": (get_setting(conn, "advanced.errors.generic_title") or "Ha ocurrido un error").strip() or "Ha ocurrido un error",
+            "generic_message": (
+                get_setting(conn, "advanced.errors.generic_message")
+                or "Lo sentimos, algo ha fallado en Studio. Inténtalo de nuevo en unos segundos."
+            ).strip()
+            or "Lo sentimos, algo ha fallado en Studio. Inténtalo de nuevo en unos segundos.",
+            "api_unavailable_message": (
+                get_setting(conn, "advanced.errors.api_unavailable_message")
+                or "No se ha podido contactar con el servidor de Studio. Comprueba tu conexión o inténtalo más tarde."
+            ).strip()
+            or "No se ha podido contactar con el servidor de Studio. Comprueba tu conexión o inténtalo más tarde.",
+            "retry_cta": (
+                get_setting(conn, "advanced.errors.retry_cta")
+                or "Reintentar"
+            ).strip()
+            or "Reintentar",
         },
     }
     if APP_RUNTIME == "saas":

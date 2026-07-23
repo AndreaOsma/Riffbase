@@ -15,34 +15,27 @@ from datetime import datetime, timedelta, timezone
 from flask import Flask, Response, abort, jsonify, request
 from flask_limiter import Limiter
 
+from modules.member_alt_emails import fetch_alt_emails_map, replace_member_alt_emails
 from modules.auth import (
+    count_active_admins,
     get_current_member,
+    history_author_from_request,
     is_grant_active_now,
     normalize_role,
     require_active_non_viewer,
     require_admin_or_bootstrap_settings,
+    require_admin_or_manager,
     require_saas_pro_grants_operator,
+    resolve_history_author_display,
     settings_acl_for_request,
     upsert_member,
     validate_band_key,
     validate_optional_email,
 )
-from modules.cf_sync import (
-    access_user_display_name,
-    access_user_email_from_row,
-    create_cloudflare_access_user,
-    ensure_cloudflare_access_policy_allows_email,
-    fetch_cloudflare_access_users,
-    probe_cloudflare_zero_trust_diagnostics,
-    remove_email_from_cloudflare_access_policy,
-    verify_cloudflare_access_user_visible_via_api,
-)
 from modules.constants import (
+    NATIVE_AUTH_ENABLED,
     APP_RUNTIME,
     BILLING_ENABLED,
-    CF_ACCESS_ACCOUNT_ID,
-    CF_ACCESS_API_TOKEN,
-    CF_ACCESS_HEALTH_PROBE,
     DB_PATH,
     ICAL_CALNAME,
     ICAL_PRODID,
@@ -58,9 +51,13 @@ from modules.constants import (
     MAX_TRANSCRIPTION_UPLOAD_BYTES,
     MAX_TEXT_LONG,
     MAX_TEXT_SHORT,
+    MAX_TONE_DATA_URL_CHARS,
+    MAX_TONE_UPLOAD_BYTES,
     MULTITENANCY_ENABLED,
+    SAAS_CONTROL_PLANE,
     SAAS_PORTAL_ENABLED,
-    STUDIO_BAND_NAME,
+    RIFFBASE_BAND_NAME,
+    RIFFBASE_BAND_SKIN,
 )
 from modules.audio_to_musicxml import transcribe_audio_to_musicxml
 from modules.transcription_jobs import (
@@ -70,9 +67,40 @@ from modules.transcription_jobs import (
     try_acquire_job_slot,
 )
 from modules.db import db, now_iso, set_setting
-from modules.ical import ical_escape, validate_event_times
+from modules.ical import (
+    build_place_location_lookup,
+    ical_escape,
+    resolve_event_ical_location,
+    offset_end_date,
+    validate_event_times,
+)
 from modules.pdf_utils import build_simple_legal_pdf, wrap_pdf_line
 from modules.settings_io import read_advanced_settings, read_branding_settings
+from modules.member_contributions import list_member_song_contributions
+from modules.timeline import list_timeline_events
+from modules.videoclips_io import (
+    assert_link_targets_exist,
+    list_videoclips,
+    normalize_clip_kind,
+    normalize_youtube_air_status,
+    parse_optional_captured_at,
+    parse_optional_clip_title,
+    parse_optional_location_label,
+    parse_optional_poster_url,
+    parse_videoclip_links,
+)
+from modules.registration_bundle import build_registration_zip, normalize_registration_authors_json
+from modules.song_duration import patch_song_duration_from_track_score
+from modules.tone_assets_io import (
+    build_tone_pack_zip,
+    encode_upload_as_data_url,
+    normalize_chain_json,
+    normalize_gain,
+    normalize_sim_preset,
+    normalize_tone_asset_kind,
+    normalize_tone_instrument,
+    tone_row_public,
+)
 from modules.validation import (
     decode_data_url,
     ensure_data_url_size,
@@ -89,10 +117,24 @@ from modules.validation import (
 
 
 def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> None:
+    from routes.auth import register_auth_routes
+    from routes.billing import register_billing_routes
+    from routes.fleet import register_fleet_routes
+    from routes.google_drive import register_google_drive_routes
+    from routes.instagram import register_instagram_routes
+    from routes.organizations import register_organization_routes
+
+    register_auth_routes(app, limiter)
+    register_instagram_routes(app, limiter, logger)
+    register_billing_routes(app, limiter, logger)
+    register_organization_routes(app, limiter, logger)
+    register_fleet_routes(app, limiter, logger)
+    register_google_drive_routes(app, limiter, logger)
     valid_track_instruments = {"guitar", "bass", "drums", "keyboard", "other"}
     valid_member_instruments = {"guitar", "bass", "drums", "keyboard", "voice", "other"}
-    valid_recording_types = {"take", "rehearsal", "reference", "master"}
+    valid_recording_types = {"take", "rehearsal", "reference", "master", "backing", "stem"}
     valid_video_source_types = {"upload", "youtube"}
+    valid_video_clip_kinds = {"performance", "venue", "other", "videoclip"}
 
     def ensure_song_exists(conn: sqlite3.Connection, sid: int) -> None:
         if not conn.execute("SELECT 1 FROM songs WHERE id = ?", (sid,)).fetchone():
@@ -109,6 +151,10 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
     def normalize_video_source_type(raw: object) -> str:
         text = str(raw or "upload").strip().lower()
         return text if text in valid_video_source_types else "upload"
+
+    def normalize_video_clip_kind(raw: object) -> str:
+        text = str(raw or "performance").strip().lower()
+        return text if text in valid_video_clip_kinds else "performance"
 
     def normalize_member_instruments(raw: object) -> list[str]:
         if isinstance(raw, list):
@@ -201,6 +247,11 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
         title = required_text_guarded(data, "title", 180) if require_title else optional_text_guarded(data, "title", 180)
         event_date = required_text_guarded(data, "event_date", 20)
         _ = parse_iso_date(event_date)
+        end_date_raw = optional_text_guarded(data, "end_date", 20)
+        end_date = (end_date_raw or "").strip() or event_date
+        _ = parse_iso_date(end_date)
+        if end_date < event_date:
+            abort(400, description="end_date must be on or after event_date")
         event_type = optional_text_guarded(data, "event_type", 24) or "Rehearsal"
         location = optional_text_guarded(data, "location", 220)
         arrival_time = optional_text_guarded(data, "arrival_time", 12)
@@ -209,11 +260,20 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
         tech_notes = optional_text_guarded(data, "tech_notes", MAX_TEXT_SHORT)
         description = optional_text_guarded(data, "description", 1200)
         setlist_id = data.get("setlist_id")
-        validate_event_times(event_type, arrival_time, start_time, end_time, location)
+        validate_event_times(
+            event_type,
+            arrival_time,
+            start_time,
+            end_time,
+            location,
+            event_date=event_date,
+            end_date=end_date,
+        )
         payload = {
             "title": title,
             "description": description,
             "event_date": event_date,
+            "end_date": end_date if end_date != event_date else None,
             "event_type": event_type,
             "location": location,
             "arrival_time": None,
@@ -324,37 +384,7 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
     def healthcheck():
         with db() as conn:
             conn.execute("SELECT 1").fetchone()
-        cf_meta: dict = {
-            "api_token_set": bool(CF_ACCESS_API_TOKEN),
-            "account_id_set": bool(CF_ACCESS_ACCOUNT_ID),
-            "api_token_len": len(CF_ACCESS_API_TOKEN),
-            "account_id_len": len(CF_ACCESS_ACCOUNT_ID),
-            "account_id_suffix_8": ((CF_ACCESS_ACCOUNT_ID or "")[-8:] or None)
-            if len((CF_ACCESS_ACCOUNT_ID or "")) >= 8
-            else ((CF_ACCESS_ACCOUNT_ID or "") or None),
-        }
-        if (
-            CF_ACCESS_HEALTH_PROBE
-            and CF_ACCESS_API_TOKEN
-            and CF_ACCESS_ACCOUNT_ID
-        ):
-            try:
-                cf_meta["zero_trust_live_probe"] = probe_cloudflare_zero_trust_diagnostics(
-                    logger
-                )
-            except Exception as e:  # noqa: BLE001 — best-effort diagnostics
-                cf_meta["zero_trust_live_probe"] = {
-                    "error": "probe_exception",
-                    "message": str(e)[:200],
-                }
-        return jsonify(
-            {
-                "ok": True,
-                "db_path": DB_PATH,
-                "ts": now_iso(),
-                "cf_access": cf_meta,
-            }
-        )
+        return jsonify({"ok": True, "db_path": DB_PATH, "ts": now_iso()})
     
     @app.route("/api/runtime/features", methods=["GET"])
     @limiter.exempt
@@ -364,6 +394,7 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
                 "billing": BILLING_ENABLED,
                 "saas_portal": SAAS_PORTAL_ENABLED,
                 "multitenancy": MULTITENANCY_ENABLED,
+                "control_plane": SAAS_CONTROL_PLANE,
             }
             if APP_RUNTIME == "saas"
             else {}
@@ -372,14 +403,24 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
             settings_acl = settings_acl_for_request(conn)
             advanced = read_advanced_settings(conn)
             module_visibility = advanced.get("module_visibility", {}) if isinstance(advanced, dict) else {}
+            branding = read_branding_settings(conn)
+            entitlements = None
+            if APP_RUNTIME == "saas":
+                from modules.entitlements import read_entitlements
+
+                entitlements = read_entitlements(conn)
         return jsonify(
             {
                 "runtime": APP_RUNTIME,
+                "band_skin": RIFFBASE_BAND_SKIN,
+                "native_auth_enabled": NATIVE_AUTH_ENABLED,
                 "features": features,
+                "entitlements": entitlements,
                 "branding": {
-                    "band_name": STUDIO_BAND_NAME,
+                    "band_name": RIFFBASE_BAND_NAME,
                     "ical_calname": ICAL_CALNAME,
                     "ical_uid_domain": ICAL_UID_DOMAIN,
+                    "band_switcher": branding.get("band_switcher", []),
                 },
                 "settings_acl": settings_acl,
                 "module_visibility": {
@@ -395,9 +436,9 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
             with db() as conn:
                 return jsonify(read_branding_settings(conn))
         data = request.get_json(silent=True) or {}
-        branding_keys = {"band_name", "brand_title", "theme_preset", "theme_custom", "favicon_emoji", "favicon_image_url", "instagram_embed_url"}
+        branding_keys = {"band_name", "brand_title", "theme_preset", "theme_custom", "favicon_emoji", "favicon_image_url", "instagram_embed_url", "band_lore", "band_switcher"}
         provided = set(data.keys()) & branding_keys
-        non_theme = provided - {"theme_preset", "theme_custom"}
+        non_theme = provided - {"theme_preset", "theme_custom", "band_lore"}
         if non_theme:
             require_admin_or_bootstrap_settings()
         else:
@@ -405,10 +446,14 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
         emoji_value: str | None = None
         image_value: str | None = None
         instagram_embed_value: str | None = None
+        band_lore_value: str | None = None
         band_name_value: str | None = None
         brand_title_value: str | None = None
         theme_preset_value: str | None = None
         theme_custom_json_value: str | None = None
+        band_switcher_json_value: str | None = None
+        if "band_lore" in data:
+            band_lore_value = optional_text_guarded(data, "band_lore", MAX_TEXT_LONG)
         if "band_name" in data:
             raw_band_name = optional_text_guarded(data, "band_name", 120)
             band_name_value = raw_band_name if raw_band_name else None
@@ -465,9 +510,32 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
                 instagram_embed_value = raw_instagram
             else:
                 instagram_embed_value = None
-        if not any(key in data for key in ["band_name", "brand_title", "theme_preset", "theme_custom", "favicon_emoji", "favicon_image_url", "instagram_embed_url"]):
+        if "band_switcher" in data:
+            raw_switcher = data.get("band_switcher")
+            if raw_switcher is None or raw_switcher == []:
+                band_switcher_json_value = None
+            elif isinstance(raw_switcher, list):
+                sanitized_switcher = []
+                for item in raw_switcher:
+                    if not isinstance(item, dict):
+                        abort(400, description="'band_switcher' items must be objects with name and url")
+                    item_name = str(item.get("name") or "").strip()
+                    item_url = str(item.get("url") or "").strip()
+                    if not item_url.startswith("http"):
+                        abort(400, description="'band_switcher' item url must be an absolute HTTP URL")
+                    ensure_size(item_name, 120, "band_switcher[].name")
+                    ensure_size(item_url, 500, "band_switcher[].url")
+                    sanitized_switcher.append({"name": item_name, "url": item_url})
+                if len(sanitized_switcher) > 20:
+                    abort(400, description="'band_switcher' may contain at most 20 entries")
+                band_switcher_json_value = json.dumps(sanitized_switcher, ensure_ascii=True) if sanitized_switcher else None
+            else:
+                abort(400, description="'band_switcher' must be an array")
+        if not any(key in data for key in ["band_name", "brand_title", "theme_preset", "theme_custom", "favicon_emoji", "favicon_image_url", "instagram_embed_url", "band_lore", "band_switcher"]):
             abort(400, description="at least one branding field is required")
         with db() as conn:
+            if "band_lore" in data:
+                set_setting(conn, "branding.band_lore", band_lore_value)
             if "band_name" in data:
                 set_setting(conn, "branding.band_name", band_name_value)
             if "brand_title" in data:
@@ -482,7 +550,151 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
                 set_setting(conn, "branding.favicon_image_url", image_value)
             if "instagram_embed_url" in data:
                 set_setting(conn, "branding.instagram_embed_url", instagram_embed_value)
+            if "band_switcher" in data:
+                set_setting(conn, "branding.band_switcher_json", band_switcher_json_value)
             return jsonify(read_branding_settings(conn))
+
+    @app.route("/api/settings/branding/versions", methods=["GET", "POST"])
+    @limiter.limit("90 per minute")
+    def api_settings_branding_versions():
+        if request.method == "GET":
+            require_active_non_viewer()
+            with db() as conn:
+                rows = conn.execute(
+                    """
+                    SELECT id, label, created_by, created_at
+                    FROM branding_versions
+                    ORDER BY id DESC
+                    LIMIT 25
+                    """
+                ).fetchall()
+                return jsonify(
+                    [
+                        {
+                            "id": int(row["id"]),
+                            "label": (row["label"] or "").strip(),
+                            "created_by": (row["created_by"] or "").strip(),
+                            "created_at": row["created_at"],
+                        }
+                        for row in rows
+                    ]
+                )
+
+        require_admin_or_bootstrap_settings()
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            abort(400, description="invalid payload")
+        label = optional_text_guarded(data, "label", 120)
+        created_by = ""
+        try:
+            member = get_current_member()
+            created_by = (member.get("email") or member.get("name") or "").strip() if isinstance(member, dict) else ""
+        except Exception:
+            created_by = ""
+        with db() as conn:
+            snapshot = read_branding_settings(conn)
+            conn.execute(
+                """
+                INSERT INTO branding_versions (label, payload_json, created_by, created_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (
+                    label or None,
+                    json.dumps(snapshot, ensure_ascii=True),
+                    created_by or None,
+                    now_iso(),
+                ),
+            )
+            vid = int(conn.execute("SELECT last_insert_rowid()").fetchone()[0])
+            return jsonify({"ok": True, "id": vid, "saved": snapshot})
+
+    @app.route("/api/settings/branding/versions/<int:version_id>/restore", methods=["POST"])
+    @limiter.limit("60 per minute")
+    def api_settings_branding_restore(version_id: int):
+        require_admin_or_bootstrap_settings()
+        with db() as conn:
+            row = conn.execute(
+                "SELECT payload_json FROM branding_versions WHERE id = ?",
+                (version_id,),
+            ).fetchone()
+            if not row:
+                abort(404, description="branding version not found")
+            try:
+                payload = json.loads(str(row["payload_json"] or "{}"))
+            except Exception:
+                abort(500, description="branding version payload is invalid")
+            if not isinstance(payload, dict):
+                abort(500, description="branding version payload is invalid")
+
+            set_setting(conn, "branding.band_name", optional_text_guarded(payload, "band_name", 120))
+            set_setting(conn, "branding.brand_title", optional_text_guarded(payload, "brand_title", 120))
+            set_setting(conn, "branding.favicon_emoji", optional_text_guarded(payload, "favicon_emoji", 16))
+            set_setting(conn, "branding.favicon_image_url", optional_text(payload, "favicon_image_url"))
+            set_setting(conn, "branding.instagram_embed_url", optional_text(payload, "instagram_embed_url"))
+            theme_preset = (optional_text_guarded(payload, "theme_preset", 32) or "").lower()
+            set_setting(conn, "branding.theme_preset", theme_preset or None)
+            set_setting(conn, "branding.theme_custom_json", optional_text(payload, "theme_custom_json"))
+            return jsonify(read_branding_settings(conn))
+
+    @app.route("/api/me/ui-prefs/<string:pref_key>", methods=["GET", "PATCH"])
+    @limiter.limit("120 per minute")
+    def api_me_ui_pref(pref_key: str):
+        key = (pref_key or "").strip().lower()
+        if not re.fullmatch(r"[a-z0-9._:-]{1,80}", key):
+            abort(400, description="invalid pref key")
+        member = get_current_member()
+        if not member or int(member["active"] or 0) != 1:
+            abort(403, description="active member required")
+        member_id = int(member["id"])
+        if request.method == "GET":
+            with db() as conn:
+                row = conn.execute(
+                    "SELECT pref_value, updated_at FROM member_ui_prefs WHERE member_id = ? AND pref_key = ?",
+                    (member_id, key),
+                ).fetchone()
+                if not row:
+                    return jsonify({"pref_key": key, "pref_value": None, "updated_at": None})
+                return jsonify(
+                    {
+                        "pref_key": key,
+                        "pref_value": row["pref_value"],
+                        "updated_at": row["updated_at"],
+                    }
+                )
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            abort(400, description="invalid payload")
+        pref_value = data.get("pref_value")
+        if pref_value is None:
+            with db() as conn:
+                conn.execute("DELETE FROM member_ui_prefs WHERE member_id = ? AND pref_key = ?", (member_id, key))
+            return jsonify({"ok": True, "pref_key": key, "pref_value": None})
+        if not isinstance(pref_value, str):
+            abort(400, description="'pref_value' must be a string or null")
+        ensure_size(pref_value, 16000, "pref_value")
+        with db() as conn:
+            conn.execute(
+                """
+                INSERT INTO member_ui_prefs (member_id, pref_key, pref_value, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(member_id, pref_key) DO UPDATE SET
+                  pref_value = excluded.pref_value,
+                  updated_at = excluded.updated_at
+                """,
+                (member_id, key, pref_value, now_iso()),
+            )
+            row = conn.execute(
+                "SELECT pref_value, updated_at FROM member_ui_prefs WHERE member_id = ? AND pref_key = ?",
+                (member_id, key),
+            ).fetchone()
+            return jsonify(
+                {
+                    "ok": True,
+                    "pref_key": key,
+                    "pref_value": row["pref_value"] if row else pref_value,
+                    "updated_at": row["updated_at"] if row else now_iso(),
+                }
+            )
     
     @app.route("/api/settings/advanced", methods=["GET", "PATCH"])
     @limiter.limit("90 per minute")
@@ -602,6 +814,10 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
                     set_setting(conn, "advanced.role_permissions.member_can_create_events", "1" if bool(role_permissions.get("member_can_create_events")) else "0")
                 if "member_can_edit_setlists" in role_permissions:
                     set_setting(conn, "advanced.role_permissions.member_can_edit_setlists", "1" if bool(role_permissions.get("member_can_edit_setlists")) else "0")
+                if "member_can_publish_social" in role_permissions:
+                    set_setting(conn, "advanced.role_permissions.member_can_publish_social", "1" if bool(role_permissions.get("member_can_publish_social")) else "0")
+                if "manager_can_publish_social" in role_permissions:
+                    set_setting(conn, "advanced.role_permissions.manager_can_publish_social", "1" if bool(role_permissions.get("manager_can_publish_social")) else "0")
 
             if isinstance(module_visibility, dict):
                 if "hide_scores" in module_visibility:
@@ -850,13 +1066,27 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
     def api_events():
         if request.method == "GET":
             with db() as conn:
-                return jsonify([dict(r) for r in conn.execute("SELECT e.*, s.title as setlist_title FROM events e LEFT JOIN setlists s ON e.setlist_id = s.id ORDER BY e.event_date ASC").fetchall()])
+                rows = conn.execute("SELECT e.*, s.title as setlist_title FROM events e LEFT JOIN setlists s ON e.setlist_id = s.id ORDER BY e.event_date ASC LIMIT 200").fetchall()
+                task_rows = conn.execute("SELECT et.event_id, et.song_id, et.task_type, s.title as song_title FROM event_tasks et JOIN songs s ON et.song_id = s.id").fetchall()
+            tasks_by_event: dict[int, list] = {}
+            for tr in task_rows:
+                tasks_by_event.setdefault(tr["event_id"], []).append({"song_id": tr["song_id"], "task_type": tr["task_type"], "song_title": tr["song_title"]})
+            result = []
+            for r in rows:
+                ev = dict(r)
+                ev["task_refs"] = tasks_by_event.get(ev["id"], [])
+                result.append(ev)
+            return jsonify(result)
         data = request.get_json() or {}
         payload = normalize_event_payload(data, require_title=True)
         recurrence = data.get("recurrence")
         dates = build_event_occurrences(payload["event_date"], recurrence)
         recurrence_rule = json.dumps(recurrence, ensure_ascii=False) if isinstance(recurrence, dict) and len(dates) > 1 else None
         series_id = f"ser_{secrets.token_hex(6)}" if len(dates) > 1 else None
+        valid_task_refs = [
+            ref for ref in (data.get("task_refs") or [])
+            if isinstance(ref, dict) and isinstance(ref.get("song_id"), int) and ref.get("task_type") in ("lyrics", "art", "score", "master")
+        ]
         with db() as conn:
             if payload["description"] is None:
                 templates_cfg = read_advanced_settings(conn).get("templates", {})
@@ -864,12 +1094,18 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
                     payload["description"] = str(templates_cfg.get("event_default") or "").strip() or None
             created_ids: list[int] = []
             for idx, event_date in enumerate(dates):
+                occurrence_end_date = offset_end_date(
+                    payload["event_date"],
+                    payload.get("end_date"),
+                    event_date,
+                )
                 cur = conn.execute(
-                    "INSERT INTO events (title, description, event_date, event_type, location, arrival_time, start_time, end_time, tech_notes, series_id, recurrence_rule, recurrence_index, setlist_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO events (title, description, event_date, end_date, event_type, location, arrival_time, start_time, end_time, tech_notes, series_id, recurrence_rule, recurrence_index, setlist_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         payload["title"],
                         payload["description"],
                         event_date,
+                        occurrence_end_date,
                         payload["event_type"],
                         payload["location"],
                         payload["arrival_time"],
@@ -883,7 +1119,13 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
                         now_iso(),
                     ),
                 )
-                created_ids.append(int(cur.lastrowid))
+                event_id = int(cur.lastrowid)
+                created_ids.append(event_id)
+                for ref in valid_task_refs:
+                    conn.execute(
+                        "INSERT OR REPLACE INTO event_tasks (event_id, song_id, task_type) VALUES (?, ?, ?)",
+                        (event_id, ref["song_id"], ref["task_type"]),
+                    )
         return jsonify({"id": created_ids[0], "created_ids": created_ids, "series_id": series_id}), 201
     
     @app.route("/api/events/<int:eid>", methods=["GET", "PATCH", "DELETE"])
@@ -893,7 +1135,10 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
             with db() as conn:
                 row = conn.execute("SELECT e.*, s.title as setlist_title FROM events e LEFT JOIN setlists s ON e.setlist_id = s.id WHERE e.id = ?", (eid,)).fetchone()
                 if not row: abort(404)
-                return jsonify(dict(row))
+                task_rows = conn.execute("SELECT et.song_id, et.task_type, s.title as song_title FROM event_tasks et JOIN songs s ON et.song_id = s.id WHERE et.event_id = ?", (eid,)).fetchall()
+            ev = dict(row)
+            ev["task_refs"] = [{"song_id": r["song_id"], "task_type": r["task_type"], "song_title": r["song_title"]} for r in task_rows]
+            return jsonify(ev)
         if request.method == "DELETE":
             with db() as conn:
                 cur = conn.execute("DELETE FROM events WHERE id = ?", (eid,))
@@ -906,6 +1151,7 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
             "title": 180,
             "description": 1200,
             "event_date": 20,
+            "end_date": 20,
             "event_type": 24,
             "location": 220,
             "arrival_time": 12,
@@ -913,12 +1159,16 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
             "end_time": 12,
             "tech_notes": MAX_TEXT_SHORT,
         }
-        for k in ["title", "description", "event_date", "event_type", "location", "arrival_time", "start_time", "end_time", "setlist_id"]:
+        for k in ["title", "description", "event_date", "end_date", "event_type", "location", "arrival_time", "start_time", "end_time", "setlist_id"]:
             if k not in data:
                 continue
             if k in text_limits and data[k] is not None:
                 if len(str(data[k]).strip()) > text_limits[k]:
                     abort(413, description=f"'{k}' is too large")
+            if k == "end_date" and (data[k] is None or not str(data[k]).strip()):
+                fields.append("end_date = ?")
+                values.append(None)
+                continue
             fields.append(f"{k} = ?")
             values.append(data[k])
         if fields:
@@ -926,9 +1176,15 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
             final_arrival = optional_text(data, "arrival_time")
             final_start = optional_text(data, "start_time")
             final_end = optional_text(data, "end_time")
-            if any(k in data for k in ["event_type", "arrival_time", "start_time", "end_time"]):
+            if any(
+                k in data
+                for k in ["event_type", "arrival_time", "start_time", "end_time", "event_date", "end_date"]
+            ):
                 with db() as conn:
-                    row = conn.execute("SELECT event_type, arrival_time, start_time, end_time, location FROM events WHERE id = ?", (eid,)).fetchone()
+                    row = conn.execute(
+                        "SELECT event_type, arrival_time, start_time, end_time, location, event_date, end_date FROM events WHERE id = ?",
+                        (eid,),
+                    ).fetchone()
                     if not row:
                         abort(404)
                     merged_type = final_type if "event_type" in data else row["event_type"]
@@ -936,12 +1192,46 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
                     merged_start = final_start if "start_time" in data else row["start_time"]
                     merged_end = final_end if "end_time" in data else row["end_time"]
                     merged_location = optional_text(data, "location") if "location" in data else row["location"]
-                validate_event_times(merged_type, merged_arrival, merged_start, merged_end, merged_location)
+                    merged_event_date = (
+                        str(data["event_date"]).strip()
+                        if "event_date" in data
+                        else str(row["event_date"] or "")
+                    )
+                    if "end_date" in data:
+                        raw_end = data["end_date"]
+                        merged_end_date = (
+                            str(raw_end).strip()
+                            if raw_end is not None and str(raw_end).strip()
+                            else merged_event_date
+                        )
+                    else:
+                        merged_end_date = str(row["end_date"] or row["event_date"] or "")
+                validate_event_times(
+                    merged_type,
+                    merged_arrival,
+                    merged_start,
+                    merged_end,
+                    merged_location,
+                    event_date=merged_event_date,
+                    end_date=merged_end_date,
+                )
             values.append(eid)
             with db() as conn:
                 cur = conn.execute(f"UPDATE events SET {', '.join(fields)} WHERE id = ?", values)
                 if cur.rowcount == 0:
                     abort(404)
+        if "task_refs" in data:
+            valid_task_refs = [
+                ref for ref in (data.get("task_refs") or [])
+                if isinstance(ref, dict) and isinstance(ref.get("song_id"), int) and ref.get("task_type") in ("lyrics", "art", "score", "master")
+            ]
+            with db() as conn:
+                conn.execute("DELETE FROM event_tasks WHERE event_id = ?", (eid,))
+                for ref in valid_task_refs:
+                    conn.execute(
+                        "INSERT INTO event_tasks (event_id, song_id, task_type) VALUES (?, ?, ?)",
+                        (eid, ref["song_id"], ref["task_type"]),
+                    )
         return jsonify({"ok": True})
 
     @app.route("/api/events/series/<series_id>", methods=["PATCH", "DELETE"])
@@ -1025,16 +1315,36 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
     @limiter.limit("80 per minute")
     def api_videoclips():
         if request.method == "GET":
+            kind_raw = str(request.args.get("kind") or "").strip().lower()
+            link_raw = str(request.args.get("link") or "").strip().lower()
+            air_raw = str(request.args.get("air") or "").strip().lower()
+            kind = kind_raw if kind_raw in valid_video_clip_kinds else None
+            link = link_raw if link_raw in {"song", "setlist", "event", "none", "general"} else None
+            air = air_raw if air_raw in {"on_air", "not_on_air"} else None
             with db() as conn:
-                rows = conn.execute("SELECT * FROM video_clips ORDER BY created_at DESC, id DESC").fetchall()
-                return jsonify([dict(r) for r in rows])
+                return jsonify(list_videoclips(conn, kind=kind, link=link, air=air))
         data = request.get_json(silent=True) or {}
+        if request.form:
+            data = {**data, **{k: request.form.get(k) for k in request.form.keys()}}
         source_type = normalize_video_source_type(data.get("source_type"))
+        clip_kind = normalize_clip_kind(data.get("clip_kind") or request.form.get("clip_kind"))
+        youtube_air_status = normalize_youtube_air_status(
+            data.get("youtube_air_status") or request.form.get("youtube_air_status"),
+            source_type=source_type,
+        )
+        title = parse_optional_clip_title(data)
+        captured_at = parse_optional_captured_at(data)
+        location_label = parse_optional_location_label(data)
+        poster_url = parse_optional_poster_url(data)
+        song_id, setlist_id, event_id = parse_videoclip_links(data)
+        if source_type == "youtube":
+            if youtube_air_status != "on_air":
+                abort(400, description="youtube source requires youtube_air_status on_air")
+        elif youtube_air_status == "on_air":
+            abort(400, description="on_air clips must use a YouTube URL")
         if source_type == "youtube":
             url = required_audio_source_guarded(data, "url", 4096, 4096, max_url_len=2048)
-            title = optional_text_guarded(data, "title", 180) or "YouTube"
         else:
-            title = optional_text_guarded(data, "title", 180) or "Video"
             if request.content_type and "multipart/form-data" in request.content_type.lower():
                 uploaded = request.files.get("file")
                 if uploaded is None:
@@ -1042,7 +1352,6 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
                 payload = uploaded.read() or b""
                 if not payload:
                     abort(400, description="empty video upload")
-                # Keep selfhosted-friendly limit without overloading sqlite too much.
                 max_video_bytes = 120 * 1024 * 1024
                 if len(payload) > max_video_bytes:
                     abort(413, description="'file' exceeds allowed size")
@@ -1055,9 +1364,29 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
                 if not str(url).startswith("data:video/"):
                     abort(400, description="'url' must be a video data URL")
         with db() as conn:
+            assert_link_targets_exist(conn, song_id=song_id, setlist_id=setlist_id, event_id=event_id)
             cur = conn.execute(
-                "INSERT INTO video_clips (title, url, source_type, created_at) VALUES (?, ?, ?, ?)",
-                (title, url, source_type, now_iso()),
+                """
+                INSERT INTO video_clips (
+                  title, url, source_type, clip_kind, youtube_air_status,
+                  song_id, setlist_id, event_id, created_at,
+                  poster_url, captured_at, location_label
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    title,
+                    url,
+                    source_type,
+                    clip_kind,
+                    youtube_air_status,
+                    song_id,
+                    setlist_id,
+                    event_id,
+                    now_iso(),
+                    poster_url,
+                    captured_at,
+                    location_label,
+                ),
             )
         return jsonify({"id": int(cur.lastrowid)}), 201
 
@@ -1070,26 +1399,154 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
                 abort(404)
         return jsonify({"ok": True})
     
-    @app.route("/api/events/ical")
-    def api_events_ical():
-        with db() as conn: rows = conn.execute("SELECT * FROM events ORDER BY event_date ASC").fetchall()
+    # --- API: GEAR ---
+
+    @app.route("/api/gear", methods=["GET", "POST"])
+    @limiter.limit("120 per minute")
+    def api_gear():
+        if request.method == "GET":
+            with db() as conn:
+                rows = conn.execute("SELECT * FROM gear_items ORDER BY created_at DESC, id DESC").fetchall()
+                return jsonify([dict(r) for r in rows])
+        data = request.get_json() or {}
+        title = required_text_guarded(data, "title", 200)
+        description = str(data.get("description") or "").strip()[:1000]
+        image_url = str(data.get("image_url") or "").strip()[:1000] or None
+        now = datetime.now(timezone.utc).isoformat()
+        with db() as conn:
+            cur = conn.execute(
+                "INSERT INTO gear_items (title, description, image_url, created_at) VALUES (?, ?, ?, ?)",
+                (title, description, image_url, now),
+            )
+            return jsonify({"id": cur.lastrowid, "ok": True}), 201
+
+    # --- API: PLACES ---
+
+    @app.route("/api/places", methods=["GET", "POST"])
+    @limiter.limit("120 per minute")
+    def api_places():
+        if request.method == "GET":
+            with db() as conn:
+                rows = conn.execute(
+                    "SELECT * FROM places ORDER BY name COLLATE NOCASE ASC, id ASC"
+                ).fetchall()
+                return jsonify([dict(r) for r in rows])
+        data = request.get_json() or {}
+        name = required_text_guarded(data, "name", 120)
+        address = str(data.get("address") or "").strip()[:300]
+        notes = str(data.get("notes") or "").strip()[:1000]
+        maps_url = str(data.get("maps_url") or "").strip()[:1000] or None
+        now = now_iso()
+        with db() as conn:
+            cur = conn.execute(
+                "INSERT INTO places (name, address, notes, maps_url, created_at) VALUES (?, ?, ?, ?, ?)",
+                (name, address, notes, maps_url, now),
+            )
+            return jsonify({"id": cur.lastrowid, "ok": True}), 201
+
+    @app.route("/api/places/<int:pid>", methods=["PATCH", "DELETE"])
+    @limiter.limit("120 per minute")
+    def api_place_item(pid: int):
+        if request.method == "DELETE":
+            with db() as conn:
+                cur = conn.execute("DELETE FROM places WHERE id = ?", (pid,))
+                if cur.rowcount == 0:
+                    abort(404)
+            return jsonify({"ok": True})
+        data = request.get_json() or {}
+        with db() as conn:
+            row = conn.execute("SELECT * FROM places WHERE id = ?", (pid,)).fetchone()
+            if not row:
+                abort(404)
+            name = required_text_guarded(data, "name", 120) if "name" in data else row["name"]
+            address = str(data.get("address") or "").strip()[:300] if "address" in data else row["address"]
+            notes = str(data.get("notes") or "").strip()[:1000] if "notes" in data else row["notes"]
+            maps_url = (
+                (str(data.get("maps_url") or "").strip()[:1000] or None)
+                if "maps_url" in data
+                else row["maps_url"]
+            )
+            conn.execute(
+                "UPDATE places SET name=?, address=?, notes=?, maps_url=? WHERE id=?",
+                (name, address, notes, maps_url, pid),
+            )
+        return jsonify({"ok": True})
+
+    @app.route("/api/gear/<int:gid>", methods=["PATCH", "DELETE"])
+    @limiter.limit("120 per minute")
+    def api_gear_item(gid: int):
+        if request.method == "DELETE":
+            with db() as conn:
+                cur = conn.execute("DELETE FROM gear_items WHERE id = ?", (gid,))
+                if cur.rowcount == 0:
+                    abort(404)
+            return jsonify({"ok": True})
+        data = request.get_json() or {}
+        with db() as conn:
+            row = conn.execute("SELECT * FROM gear_items WHERE id = ?", (gid,)).fetchone()
+            if not row:
+                abort(404)
+            title = required_text_guarded(data, "title", 200) if "title" in data else row["title"]
+            description = str(data.get("description") or "").strip()[:1000] if "description" in data else row["description"]
+            image_url = (str(data.get("image_url") or "").strip()[:1000] or None) if "image_url" in data else row["image_url"]
+            conn.execute(
+                "UPDATE gear_items SET title=?, description=?, image_url=? WHERE id=?",
+                (title, description, image_url, gid),
+            )
+        return jsonify({"ok": True})
+
+    def _build_ical_response() -> Response:
+        with db() as conn:
+            rows = conn.execute("SELECT * FROM events ORDER BY event_date ASC").fetchall()
+            place_rows = conn.execute("SELECT name, address FROM places").fetchall()
+        place_lookup = build_place_location_lookup(place_rows)
         ical = ["BEGIN:VCALENDAR", "VERSION:2.0", f"PRODID:{ical_escape(ICAL_PRODID)}", "CALSCALE:GREGORIAN", "METHOD:PUBLISH", f"X-WR-CALNAME:{ical_escape(ICAL_CALNAME)}"]
         for r in rows:
             try:
                 dt = datetime.strptime(r["event_date"], "%Y-%m-%d")
+                end_day_raw = (r["end_date"] or r["event_date"] or "").strip()
+                end_dt = datetime.strptime(end_day_raw, "%Y-%m-%d")
             except ValueError:
                 continue
             st = r["start_time"]; et = r["end_time"]
             if st:
                 start_str = dt.strftime("%Y%m%d") + "T" + st.replace(":", "") + "00"
-                end_str = dt.strftime("%Y%m%d") + "T" + (et.replace(":", "") if et else "2359") + "00"
+                if et:
+                    end_str = end_dt.strftime("%Y%m%d") + "T" + et.replace(":", "") + "00"
+                elif end_day_raw > r["event_date"]:
+                    end_str = (end_dt + timedelta(days=1)).strftime("%Y%m%d") + "T000000"
+                else:
+                    end_str = dt.strftime("%Y%m%d") + "T235900"
                 t_params = ""
             else:
                 start_str = dt.strftime("%Y%m%d"); end_str = (dt + timedelta(days=1)).strftime("%Y%m%d")
                 t_params = ";VALUE=DATE"
-            ical.extend(["BEGIN:VEVENT", f"UID:ev-{r['id']}@{ical_escape(ICAL_UID_DOMAIN)}", f"DTSTAMP:{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}", f"DTSTART{t_params}:{start_str}", f"DTEND{t_params}:{end_str}", f"SUMMARY:{ical_escape(r['title'])}", f"LOCATION:{ical_escape(r['location'])}", f"DESCRIPTION:{ical_escape(r['description'])}", "END:VEVENT"])
+            ical_location = resolve_event_ical_location(r["location"], place_lookup)
+            ical.extend(
+                [
+                    "BEGIN:VEVENT",
+                    f"UID:ev-{r['id']}@{ical_escape(ICAL_UID_DOMAIN)}",
+                    f"DTSTAMP:{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}",
+                    f"DTSTART{t_params}:{start_str}",
+                    f"DTEND{t_params}:{end_str}",
+                    f"SUMMARY:{ical_escape(r['title'])}",
+                    f"LOCATION:{ical_escape(ical_location)}",
+                    f"DESCRIPTION:{ical_escape(r['description'])}",
+                    "END:VEVENT",
+                ]
+            )
         ical.append("END:VCALENDAR")
         return Response("\r\n".join(ical), mimetype="text/calendar")
+
+    @app.route("/api/events/ical")
+    def api_events_ical():
+        return _build_ical_response()
+
+    @app.route("/calendar-feed")
+    def calendar_feed_public():
+        # CF Access bypass for this path is configured in Terraform (access.tf).
+        # This route must stay outside /api so Traefik routes it to the API container.
+        return _build_ical_response()
     
     # --- API: TELEMETRY ---
     
@@ -1123,11 +1580,15 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
         if request.method == "GET":
             with db() as conn:
                 rows = conn.execute(
-                    "SELECT id, email, name, role, instrument, instruments_json, active, cf_user_id, source, last_seen_at, created_at, updated_at FROM band_members ORDER BY active DESC, role DESC, email ASC"
+                    "SELECT id, email, alt_email, name, role, instrument, instruments_json, active, cf_user_id, source, last_seen_at, created_at, updated_at FROM band_members ORDER BY active DESC, role DESC, email ASC LIMIT 200"
                 ).fetchall()
+                alt_map = fetch_alt_emails_map(conn, [int(r["id"]) for r in rows])
                 payload = []
                 for r in rows:
                     item = dict(r)
+                    alts = alt_map.get(int(item["id"]), [])
+                    item["alt_emails"] = alts
+                    item["alt_email"] = alts[0] if alts else None
                     parsed: list[str] = []
                     try:
                         raw_json = str(item.get("instruments_json") or "[]")
@@ -1143,6 +1604,7 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
                         item["instrument"] = parsed[0]
                     payload.append(item)
                 return jsonify(payload)
+        require_admin_or_manager()
         data = request.get_json() or {}
         email = required_text_guarded(data, "email", 220).lower()
         name = optional_text_guarded(data, "name", 180)
@@ -1152,22 +1614,11 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
             instruments = []
         if "instrument" in data or "instruments" in data:
             require_member_or_admin_for_member_instrument()
-        create_in_cloudflare = bool(data.get("create_in_cloudflare"))
-        cf_row: dict | None = None
-        cf_user_id: str | None = None
-        is_cf_idempotent: bool = False
-        if create_in_cloudflare:
-            cf_row, is_cf_idempotent = create_cloudflare_access_user(logger, email=email, name=name)
-            cf_user_id = str(
-                cf_row.get("id") or cf_row.get("user_id") or cf_row.get("uid") or ""
-            ).strip() or None
-        source = "cloudflare_provision" if create_in_cloudflare and cf_row is not None else "manual"
         created, _ = upsert_member(
             email=email,
             name=name,
             role=role,
-            cf_user_id=cf_user_id,
-            source=source,
+            source="manual",
             active=1,
         )
         with db() as conn:
@@ -1175,56 +1626,59 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
                 "UPDATE band_members SET instrument = ?, instruments_json = ?, updated_at = ? WHERE email = ?",
                 ((instruments[0] if instruments else None), json.dumps(instruments, ensure_ascii=True), now_iso(), email),
             )
-        # Members is the source of truth for managed Access allow-list.
-        cf_policy_sync: dict | None = ensure_cloudflare_access_policy_allows_email(logger, email=email)
-        cf_dir_check: dict | None = None
-        if create_in_cloudflare and cf_row is not None:
-            cf_dir_check = verify_cloudflare_access_user_visible_via_api(logger, email=email)
-        aid = (CF_ACCESS_ACCOUNT_ID or "").strip()
-        aid_suffix = aid[-8:] if len(aid) >= 8 else (aid or None)
-        return (
-            jsonify(
-                {
-                    "ok": True,
-                    "created": created,
-                    "cloudflare": bool(cf_row),
-                    "cloudflare_duplicate": is_cf_idempotent,
-                    "cf_user_id": cf_user_id,
-                    "cf_create_email": (cf_row or {}).get("email") if isinstance(cf_row, dict) else None,
-                    "cf_account_id_suffix": aid_suffix if create_in_cloudflare and cf_row is not None else None,
-                    "cf_directory_check": cf_dir_check,
-                    "cf_policy_sync": cf_policy_sync,
-                }
-            ),
-            201 if created else 200,
-        )
-    
+        return jsonify({"ok": True, "created": created}), 201 if created else 200
+
+    @app.route("/api/members/<int:mid>/contributions", methods=["GET"])
+    @limiter.limit("120 per minute")
+    def api_member_contributions(mid: int):
+        with db() as conn:
+            row = conn.execute(
+                "SELECT id, email, name, role, instrument, instruments_json, active FROM band_members WHERE id = ?",
+                (mid,),
+            ).fetchone()
+            if not row or int(row["active"] or 0) != 1:
+                abort(404)
+            member = dict(row)
+            parsed: list[str] = []
+            try:
+                data = json.loads(str(member.get("instruments_json") or "[]"))
+                if isinstance(data, list):
+                    parsed = normalize_member_instruments(data)
+            except Exception:
+                parsed = []
+            if not parsed:
+                parsed = normalize_member_instruments(member.get("instrument"))
+            member["instruments"] = parsed
+            return jsonify(list_member_song_contributions(conn, member))
+
     @app.route("/api/members/<int:mid>", methods=["PATCH", "DELETE"])
     @limiter.limit("120 per minute")
     def api_member_detail(mid: int):
+        require_admin_or_manager()
         if request.method == "DELETE":
-            old_email = None
             with db() as conn:
-                row = conn.execute("SELECT email FROM band_members WHERE id = ?", (mid,)).fetchone()
-                if row is not None:
-                    old_email = str(row["email"] or "").strip().lower() or None
+                row = conn.execute("SELECT role, active FROM band_members WHERE id = ?", (mid,)).fetchone()
+                if row is None:
+                    abort(404)
+                if str(row["role"] or "") == "admin" and int(row["active"] or 0) == 1:
+                    if count_active_admins(conn) <= 1:
+                        abort(409, description="cannot delete the last active admin")
                 cur = conn.execute("DELETE FROM band_members WHERE id = ?", (mid,))
                 if cur.rowcount == 0:
                     abort(404)
-            cf_policy_sync = remove_email_from_cloudflare_access_policy(logger, email=old_email or "")
-            return jsonify({"ok": True, "cf_policy_sync": cf_policy_sync})
+            return jsonify({"ok": True})
         data = request.get_json() or {}
-        old_email = None
         old_role = "member"
         with db() as conn:
-            row = conn.execute("SELECT email, role FROM band_members WHERE id = ?", (mid,)).fetchone()
+            row = conn.execute("SELECT email, role, active FROM band_members WHERE id = ?", (mid,)).fetchone()
             if row is None:
                 abort(404)
-            old_email = str(row["email"] or "").strip().lower() or None
             old_role = str(row["role"] or "member").strip().lower()
+            old_active = int(row["active"] or 0)
         fields: list[str] = []
         values: list[object] = []
         next_role = old_role
+        next_active = old_active
         if "name" in data:
             name = optional_text_guarded(data, "name", 180)
             fields.append("name = ?")
@@ -1249,15 +1703,41 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
             fields.append("instruments_json = ?")
             values.append(json.dumps(instruments, ensure_ascii=True))
         if "active" in data:
-            active = 1 if bool(data.get("active")) else 0
+            next_active = 1 if bool(data.get("active")) else 0
             fields.append("active = ?")
-            values.append(active)
+            values.append(next_active)
         if "email" in data and data["email"] is not None:
             email = required_text_guarded(data, "email", 220).lower()
             fields.append("email = ?")
             values.append(email)
+        alt_emails_updated = False
+        if "alt_emails" in data:
+            raw_list = data.get("alt_emails")
+            if raw_list is not None and not isinstance(raw_list, list):
+                abort(400, description="alt_emails must be an array")
+            with db() as conn:
+                replace_member_alt_emails(conn, mid, raw_list if isinstance(raw_list, list) else [])
+            alt_emails_updated = True
+        elif "alt_email" in data:
+            alt = optional_text_guarded(data, "alt_email", 220)
+            if alt:
+                alt = validate_optional_email(alt.lower(), "alt_email")
+            with db() as conn:
+                replace_member_alt_emails(conn, mid, [alt] if alt else [])
+            alt_emails_updated = True
         if not fields:
             return jsonify({"ok": True})
+        # Protect last admin: cannot demote or deactivate if it would leave zero active admins
+        losing_admin = (old_role == "admin" and old_active == 1) and (next_role != "admin" or next_active == 0)
+        if losing_admin:
+            with db() as conn:
+                if count_active_admins(conn) <= 1:
+                    abort(409, description="cannot demote or deactivate the last active admin")
+        if next_active == 1 and old_active != 1:
+            with db() as conn:
+                from modules.entitlements import assert_can_add_active_member
+
+                assert_can_add_active_member(conn, exclude_member_id=mid)
         fields.append("updated_at = ?")
         values.append(now_iso())
         values.append(mid)
@@ -1265,55 +1745,7 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
             cur = conn.execute(f"UPDATE band_members SET {', '.join(fields)} WHERE id = ?", values)
             if cur.rowcount == 0:
                 abort(404)
-        cf_policy_sync: dict | None = None
-        if "email" in data and data["email"] is not None:
-            new_email = str(data.get("email") or "").strip().lower()
-            if old_email and old_email != new_email:
-                _ = remove_email_from_cloudflare_access_policy(logger, email=old_email)
-            cf_policy_sync = ensure_cloudflare_access_policy_allows_email(logger, email=new_email)
-        return jsonify({"ok": True, "cf_policy_sync": cf_policy_sync})
-    
-    @app.route("/api/members/sync-cloudflare", methods=["POST"])
-    @limiter.limit("20 per minute")
-    def api_members_sync_cloudflare():
-        users = fetch_cloudflare_access_users(logger)
-        created = 0
-        updated = 0
-        skipped_no_email = 0
-        for user in users:
-            if not isinstance(user, dict):
-                continue
-            email = access_user_email_from_row(user)
-            if not email:
-                skipped_no_email += 1
-                continue
-            name = access_user_display_name(user)
-            cf_user_id = str(
-                user.get("id") or user.get("user_id") or user.get("uid") or ""
-            ).strip() or None
-            was_created, was_updated = upsert_member(
-                email=email,
-                name=name,
-                role=None,
-                cf_user_id=cf_user_id,
-                source="cloudflare_api",
-                active=1,
-                bump_last_seen=False,
-            )
-            if was_created:
-                created += 1
-            if was_updated:
-                updated += 1
-        return jsonify(
-            {
-                "ok": True,
-                "synced": created,
-                "inserted": created,
-                "updated": updated,
-                "fetched": len(users),
-                "skipped_no_email": skipped_no_email,
-            }
-        )
+        return jsonify({"ok": True})
     
     # --- API: SETLISTS ---
     
@@ -1321,7 +1753,7 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
     @limiter.limit("100 per minute")
     def api_setlists():
         if request.method == "GET":
-            with db() as conn: return jsonify([dict(r) for r in conn.execute("SELECT * FROM setlists ORDER BY created_at DESC").fetchall()])
+            with db() as conn: return jsonify([dict(r) for r in conn.execute("SELECT * FROM setlists ORDER BY created_at DESC LIMIT 200").fetchall()])
         data = request.get_json() or {}
         title = required_text_guarded(data, "title", 180)
         with db() as conn:
@@ -1335,7 +1767,7 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
             with db() as conn:
                 row = conn.execute("SELECT * FROM setlists WHERE id = ?", (sid,)).fetchone()
                 if not row: abort(404)
-                songs = conn.execute("SELECT s.id, s.title, s.duration_seconds, s.key_center, s.capo_position, s.tuning, s.keyboard_patch, s.vocal_notes, s.intro_count_in, ss.position FROM songs s JOIN setlist_songs ss ON s.id = ss.song_id WHERE ss.setlist_id = ? ORDER BY ss.position ASC", (sid,)).fetchall()
+                songs = conn.execute("SELECT s.id, s.title, s.duration_seconds, s.key_center, s.capo_position, s.tuning, s.keyboard_patch, s.vocal_notes, s.intro_count_in, ss.position, ss.outcome FROM songs s JOIN setlist_songs ss ON s.id = ss.song_id WHERE ss.setlist_id = ? ORDER BY ss.position ASC", (sid,)).fetchall()
                 events = conn.execute("SELECT id, title, event_date FROM events WHERE setlist_id = ?", (sid,)).fetchall()
                 d = dict(row); d["songs"] = [dict(s) for s in songs]; d["events"] = [dict(e) for e in events]
                 return jsonify(d)
@@ -1353,6 +1785,12 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
             if "remove_song" in data: conn.execute("DELETE FROM setlist_songs WHERE setlist_id = ? AND song_id = ?", (sid, data["remove_song"]))
             if "song_order" in data:
                 for idx, sid_song in enumerate(data["song_order"]): conn.execute("UPDATE setlist_songs SET position = ? WHERE setlist_id = ? AND song_id = ?", (idx, sid, sid_song))
+            if "song_outcome" in data:
+                entry = data["song_outcome"]
+                song_id = entry.get("song_id")
+                outcome = entry.get("outcome")
+                if song_id and (outcome in ("played", "skipped", "partial") or outcome is None):
+                    conn.execute("UPDATE setlist_songs SET outcome = ? WHERE setlist_id = ? AND song_id = ?", (outcome, sid, song_id))
         return jsonify({"ok": True})
     
     # --- API: SONGS ---
@@ -1362,7 +1800,59 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
     def api_songs():
         if request.method == "GET":
             with db() as conn:
-                rows = conn.execute("SELECT s.*, (SELECT image_url FROM song_images WHERE song_id = s.id AND is_primary = 1 LIMIT 1) as primary_image, (SELECT a.cover_url FROM albums a JOIN album_songs abs ON a.id = abs.album_id WHERE abs.song_id = s.id LIMIT 1) as album_cover FROM songs s ORDER BY s.title COLLATE NOCASE ASC").fetchall()
+                rows = conn.execute(
+                    """
+                    SELECT
+                      s.*,
+                      (SELECT image_url FROM song_images WHERE song_id = s.id AND is_primary = 1 LIMIT 1) AS primary_image,
+                      (SELECT a.cover_url FROM albums a JOIN album_songs abs ON a.id = abs.album_id WHERE abs.song_id = s.id LIMIT 1) AS album_cover,
+                      CASE
+                        WHEN EXISTS (
+                          SELECT 1 FROM song_musicxml m
+                          WHERE m.song_id = s.id AND length(trim(COALESCE(m.musicxml, ''))) > 0
+                        )
+                        OR EXISTS (SELECT 1 FROM song_gp_file g WHERE g.song_id = s.id)
+                        OR EXISTS (
+                          SELECT 1
+                          FROM song_arrangements sa
+                          JOIN arrangement_tracks at ON at.arrangement_id = sa.id
+                          JOIN arrangement_track_score sc ON sc.track_id = at.id
+                          WHERE sa.song_id = s.id AND length(trim(COALESCE(sc.musicxml, ''))) > 0
+                        )
+                        THEN 1 ELSE 0
+                      END AS has_score,
+                      CASE
+                        WHEN EXISTS (
+                          SELECT 1 FROM song_recordings r
+                          WHERE r.song_id = s.id
+                            AND (
+                              lower(COALESCE(r.recording_type, '')) = 'master'
+                              OR lower(COALESCE(r.label, '')) LIKE '%master%'
+                            )
+                        )
+                        THEN 1 ELSE 0
+                      END AS has_master,
+                      (
+                        SELECT r.url
+                        FROM song_recordings r
+                        WHERE r.song_id = s.id
+                          AND trim(COALESCE(r.url, '')) != ''
+                        ORDER BY
+                          COALESCE(r.is_preferred, 0) DESC,
+                          CASE
+                            WHEN lower(trim(COALESCE(r.recording_type, ''))) = 'master' THEN 0
+                            ELSE 1
+                          END,
+                          r.id DESC
+                        LIMIT 1
+                      ) AS preview_audio_url
+                    FROM songs s
+                    WHERE COALESCE(s.archived, 0) = ?
+                    ORDER BY s.title COLLATE NOCASE ASC
+                    LIMIT 200
+                    """,
+                    (1 if request.args.get("archived") == "1" else 0,),
+                ).fetchall()
                 return jsonify([dict(r) for r in rows])
         data = request.get_json() or {}
         title = required_text_guarded(data, "title", 180)
@@ -1535,11 +2025,22 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
                 images = conn.execute("SELECT * FROM song_images WHERE song_id = ? ORDER BY is_primary DESC, id ASC", (sid,)).fetchall()
                 recs = conn.execute("SELECT * FROM song_recordings WHERE song_id = ? ORDER BY created_at DESC", (sid,)).fetchall()
                 has_score = conn.execute("SELECT 1 FROM song_musicxml WHERE song_id = ? AND musicxml != ''", (sid,)).fetchone() is not None
+                has_gp_file = conn.execute("SELECT 1 FROM song_gp_file WHERE song_id = ?", (sid,)).fetchone() is not None
                 arrangements = conn.execute(
                     "SELECT id, name, is_default, created_at, updated_at FROM song_arrangements WHERE song_id = ? ORDER BY is_default DESC, id ASC",
                     (sid,),
                 ).fetchall()
-                d = dict(row); d["images"] = [dict(i) for i in images]; d["recordings"] = [dict(r) for r in recs]; d["has_score"] = has_score; d["arrangements"] = [dict(a) for a in arrangements]
+                tone_rows = conn.execute(
+                    "SELECT * FROM song_tone_assets WHERE song_id = ? ORDER BY instrument ASC, label ASC, id ASC",
+                    (sid,),
+                ).fetchall()
+                d = dict(row)
+                d["images"] = [dict(i) for i in images]
+                d["recordings"] = [dict(r) for r in recs]
+                d["tone_assets"] = [tone_row_public(dict(r)) for r in tone_rows]
+                d["has_score"] = has_score
+                d["has_gp_file"] = has_gp_file
+                d["arrangements"] = [dict(a) for a in arrangements]
                 return jsonify(d)
         if request.method == "DELETE":
             with db() as conn:
@@ -1550,12 +2051,14 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
             return jsonify({"ok": True})
         data = request.get_json() or {}
         fields, values = [], []
-        author = request.headers.get("Cf-Access-Authenticated-User-Email") or data.get("author") or "studio"
+        author = history_author_from_request()
         with db() as conn:
             exists = conn.execute("SELECT 1 FROM songs WHERE id = ?", (sid,)).fetchone()
             if not exists:
                 abort(404)
-        for k in ["title", "published", "lyrics", "song_type", "lyrics_finalized", "gear_notes", "bpm", "duration_seconds", "key_center", "capo_position", "tuning", "keyboard_patch", "vocal_notes", "intro_count_in"]:
+        if "registration_authors" in data and "registration_authors_json" not in data:
+            data["registration_authors_json"] = data.pop("registration_authors")
+        for k in ["title", "published", "lyrics", "song_type", "lyrics_finalized", "gear_notes", "bpm", "duration_seconds", "key_center", "capo_position", "tuning", "keyboard_patch", "vocal_notes", "intro_count_in", "registration_genre", "archived"]:
             if k in data:
                 if k == "title":
                     data[k] = required_text_guarded(data, "title", 180)
@@ -1579,21 +2082,35 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
                     data[k] = int(data[k]) if data[k] is not None else None
                 if k == "intro_count_in":
                     data[k] = int(data[k]) if data[k] is not None else None
+                if k == "registration_genre" and data[k] is not None:
+                    ensure_size(str(data[k]), 80, "registration_genre")
                 fields.append(f"{k} = ?")
                 val = 1 if data[k] is True else 0 if data[k] is False else data[k]
                 values.append(val)
                 if k == "published" and val == 1: fields.append("published_at = ?"); values.append(datetime.now().strftime("%Y-%m-%d"))
+        if "registration_authors_json" in data:
+            try:
+                authors_json = normalize_registration_authors_json(data["registration_authors_json"])
+            except ValueError as exc:
+                abort(400, description=str(exc))
+            fields.append("registration_authors_json = ?")
+            values.append(authors_json)
         if "lyrics" in data:
-            with db() as conn: conn.execute("INSERT INTO song_lyrics_history (song_id, lyrics, author, created_at) VALUES (?, ?, ?, ?)", (sid, data["lyrics"], author, now_iso()))
+            with db() as conn:
+                prev = conn.execute("SELECT lyrics FROM songs WHERE id = ?", (sid,)).fetchone()
+                new_lyrics = data["lyrics"]
+                if not prev or str(prev["lyrics"] or "") != str(new_lyrics or ""):
+                    conn.execute(
+                        "INSERT INTO song_lyrics_history (song_id, lyrics, author, created_at) VALUES (?, ?, ?, ?)",
+                        (sid, new_lyrics, author, now_iso()),
+                    )
         if fields:
             values.append(sid)
             with db() as conn: conn.execute(f"UPDATE songs SET {', '.join(fields)} WHERE id = ?", values)
         return jsonify({"ok": True})
     
     
-    @app.route("/api/songs/<int:sid>/legal-bundle.zip", methods=["GET"])
-    @limiter.limit("20 per minute")
-    def api_song_legal_bundle(sid: int):
+    def _registration_package_response(sid: int):
         with db() as conn:
             member = get_current_member()
             if member and member["role"] == "viewer":
@@ -1608,7 +2125,8 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
                 SELECT
                   id, title, slug, song_type, published, published_at, created_at, lyrics,
                   lyrics_finalized, bpm, duration_seconds, key_center, capo_position, tuning,
-                  keyboard_patch, vocal_notes, intro_count_in, gear_notes
+                  keyboard_patch, vocal_notes, intro_count_in, gear_notes,
+                  registration_genre, registration_authors_json
                 FROM songs
                 WHERE id = ?
                 """,
@@ -1626,211 +2144,30 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
             ).fetchall()
             musicxml_row = conn.execute("SELECT musicxml FROM song_musicxml WHERE song_id = ?", (sid,)).fetchone()
             musicxml = (musicxml_row["musicxml"] if musicxml_row else "") or ""
-    
-        has_lyrics = bool((song["lyrics"] or "").strip())
-        lyrics_finalized = int(song["lyrics_finalized"] or 0) == 1
-        has_recording = any(str(r["recording_type"] or "take").strip().lower() == "master" for r in recordings)
-        has_cover_art = len(images) > 0
-        has_score = bool(musicxml.strip())
-        check_metadata_complete = bool((song["title"] or "").strip() and (song["song_type"] or "").strip())
-        check_assets_complete = has_recording and has_cover_art and has_lyrics
-        check_ready_for_licensing = check_metadata_complete and check_assets_complete and lyrics_finalized
-        missing: list[str] = []
-        if not has_lyrics:
-            missing.append("lyrics")
-        if not lyrics_finalized:
-            missing.append("lyrics_finalized")
-        if not has_recording:
-            missing.append("audio_master")
-        if not has_cover_art:
-            missing.append("cover_art")
-        if not has_score:
-            missing.append("score_optional_recommended")
-    
-        def build_lyrics_text(raw: str) -> str:
-            text = (raw or "").strip()
-            if not text:
-                return ""
-            try:
-                parsed = json.loads(text)
-            except Exception:
-                return text
-            if not isinstance(parsed, list):
-                return text
-            chunks: list[str] = []
-            for sec in parsed:
-                if not isinstance(sec, dict):
-                    continue
-                stype = str(sec.get("type") or "?").upper()
-                voice = str(sec.get("voice") or "").strip()
-                header = f"[{stype}{' · ' + voice.upper() if voice else ''}]"
-                body = str(sec.get("text") or "")
-                chunks.append(f"{header}\n{body}".strip())
-            return "\n\n".join(chunks).strip()
-    
-        bundle_timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        slug_base = safe_filename(str(song["slug"] or song["title"] or f"song-{sid}"), f"song-{sid}")
-        zip_filename = f"{slug_base}_legal_bundle_{bundle_timestamp}.zip"
-        bundle = io.BytesIO()
-        manifest_assets: dict[str, list[dict[str, object]]] = {"images": [], "recordings": []}
-        checklist_payload = {
-            "check_metadata_complete": check_metadata_complete,
-            "check_assets_complete": check_assets_complete,
-            "check_ready_for_licensing": check_ready_for_licensing,
-            "missing_items": missing,
-            "licensing_rights_owner": str((licensing_cfg.get("rights_owner_default") if isinstance(licensing_cfg, dict) else "") or ""),
-            "licensing_contact_email": str((licensing_cfg.get("contact_email_default") if isinstance(licensing_cfg, dict) else "") or ""),
-            "licensing_pro": str((licensing_cfg.get("pro_default") if isinstance(licensing_cfg, dict) else "") or ""),
-            "licensing_notes": str((licensing_cfg.get("notes_default") if isinstance(licensing_cfg, dict) else "") or ""),
-        }
-        pdf_lines: list[str] = []
-        pdf_lines.extend(wrap_pdf_line(f"Cancion: {song['title'] or ''}"))
-        pdf_lines.extend(wrap_pdf_line(f"Slug: {song['slug'] or ''}"))
-        pdf_lines.extend(wrap_pdf_line(f"Exportado (UTC): {bundle_timestamp}"))
-        pdf_lines.append("")
-        pdf_lines.append("Resumen checklist")
-        pdf_lines.extend(wrap_pdf_line(f"- Metadata completa: {'SI' if check_metadata_complete else 'NO'}"))
-        pdf_lines.extend(wrap_pdf_line(f"- Assets completos: {'SI' if check_assets_complete else 'NO'}"))
-        pdf_lines.extend(wrap_pdf_line(f"- Lista para registro/licencia: {'SI' if check_ready_for_licensing else 'NO'}"))
-        pdf_lines.extend(wrap_pdf_line(f"- Faltantes: {', '.join(missing) if missing else 'ninguno'}"))
-        pdf_lines.append("")
-        pdf_lines.append("Datos legales sugeridos")
-        pdf_lines.extend(wrap_pdf_line(f"- Titular de derechos: {checklist_payload['licensing_rights_owner'] or '-'}"))
-        pdf_lines.extend(wrap_pdf_line(f"- Contacto: {checklist_payload['licensing_contact_email'] or '-'}"))
-        pdf_lines.extend(wrap_pdf_line(f"- PRO: {checklist_payload['licensing_pro'] or '-'}"))
-        pdf_lines.extend(wrap_pdf_line(f"- Notas: {checklist_payload['licensing_notes'] or '-'}"))
-        pdf_lines.append("")
-        pdf_lines.append("Metadatos tecnicos")
-        pdf_lines.extend(wrap_pdf_line(f"- Tipo: {song['song_type'] or '-'}"))
-        pdf_lines.extend(wrap_pdf_line(f"- BPM: {song['bpm'] if song['bpm'] is not None else '-'}"))
-        pdf_lines.extend(wrap_pdf_line(f"- Duracion (s): {song['duration_seconds'] if song['duration_seconds'] is not None else '-'}"))
-        pdf_lines.extend(wrap_pdf_line(f"- Tonalidad: {song['key_center'] or '-'}"))
-        pdf_lines.extend(wrap_pdf_line(f"- Afinacion: {song['tuning'] or '-'}"))
-        pdf_lines.extend(wrap_pdf_line(f"- Publicada: {'SI' if int(song['published'] or 0) == 1 else 'NO'}"))
-        pdf_lines.extend(wrap_pdf_line(f"- Fecha publicacion: {song['published_at'] or '-'}"))
-        pdf_lines.append("")
-        pdf_lines.append("Assets incluidos")
-        pdf_lines.extend(wrap_pdf_line(f"- Imagenes: {len(images)}"))
-        pdf_lines.extend(wrap_pdf_line(f"- Grabaciones: {len(recordings)}"))
-        pdf_lines.extend(wrap_pdf_line(f"- Partitura MusicXML: {'SI' if has_score else 'NO'}"))
-        pdf_bytes = build_simple_legal_pdf("Bundle legal - resumen de registro", pdf_lines)
-        with zipfile.ZipFile(bundle, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-            zf.writestr(
-                "README.txt",
-                "\n".join(
-                    [
-                        "Bundle de registro legal — Studio",
-                        "",
-                        f"Cancion: {song['title'] or ''}",
-                        f"Exportado: {bundle_timestamp}",
-                        "",
-                        "Contenido:",
-                        "- metadata/song.json",
-                        "- checklist/licensing_checklist.json",
-                        "- checklist/licensing_checklist.txt",
-                        "- lyrics/lyrics.txt (si existe)",
-                        "- score/song.musicxml (si existe)",
-                        "- assets/images/* (si existen)",
-                        "- assets/recordings/* (si existen)",
-                        "- assets/manifest.json",
-                    ]
-                ),
-            )
-            zf.writestr(
-                "metadata/song.json",
-                json.dumps(
-                    {
-                        "id": song["id"],
-                        "title": song["title"] or "",
-                        "slug": song["slug"] or "",
-                        "song_type": song["song_type"] or "",
-                        "published": int(song["published"] or 0),
-                        "published_at": song["published_at"] or "",
-                        "created_at": song["created_at"] or "",
-                        "bpm": song["bpm"],
-                        "duration_seconds": song["duration_seconds"],
-                        "key_center": song["key_center"] or "",
-                        "capo_position": song["capo_position"],
-                        "tuning": song["tuning"] or "",
-                        "keyboard_patch": song["keyboard_patch"] or "",
-                        "vocal_notes": song["vocal_notes"] or "",
-                        "intro_count_in": song["intro_count_in"],
-                        "gear_notes": song["gear_notes"] or "",
-                        "has_score": has_score,
-                        "images_count": len(images),
-                        "recordings_count": len(recordings),
-                    },
-                    ensure_ascii=False,
-                    indent=2,
-                ),
-            )
-            zf.writestr("checklist/licensing_checklist.json", json.dumps(checklist_payload, ensure_ascii=False, indent=2))
-            zf.writestr(
-                "checklist/licensing_checklist.txt",
-                "\n".join(
-                    [
-                        f"Metadata completa: {'yes' if check_metadata_complete else 'no'}",
-                        f"Assets completos: {'yes' if check_assets_complete else 'no'}",
-                        f"Lista para licenciamiento: {'yes' if check_ready_for_licensing else 'no'}",
-                        f"Faltantes: {', '.join(missing) if missing else '-'}",
-                        "",
-                        f"Rights owner: {checklist_payload['licensing_rights_owner']}",
-                        f"Contact email: {checklist_payload['licensing_contact_email']}",
-                        f"PRO: {checklist_payload['licensing_pro']}",
-                        f"Notas: {checklist_payload['licensing_notes']}",
-                    ]
-                ),
-            )
-            zf.writestr("checklist/legal_summary.pdf", pdf_bytes)
-            lyrics_text = build_lyrics_text(str(song["lyrics"] or ""))
-            if lyrics_text:
-                zf.writestr("lyrics/lyrics.txt", lyrics_text)
-            if has_score:
-                zf.writestr("score/song.musicxml", musicxml)
-            for idx, img in enumerate(images, start=1):
-                parsed = decode_data_url(str(img["image_url"] or ""))
-                entry: dict[str, object] = {"id": int(img["id"]), "is_primary": int(img["is_primary"] or 0) == 1}
-                if not parsed:
-                    entry["embedded"] = False
-                    entry["reason"] = "invalid_data_url"
-                    manifest_assets["images"].append(entry)
-                    continue
-                mime, raw = parsed
-                ext = ext_for_mime(mime)
-                fname = f"{idx:02d}_{'primary' if entry['is_primary'] else 'image'}{ext}"
-                rel = f"assets/images/{fname}"
-                zf.writestr(rel, raw)
-                entry["embedded"] = True
-                entry["path"] = rel
-                entry["mime"] = mime
-                entry["size_bytes"] = len(raw)
-                manifest_assets["images"].append(entry)
-            for idx, rec in enumerate(recordings, start=1):
-                parsed = decode_data_url(str(rec["url"] or ""))
-                label = safe_filename(str(rec["label"] or f"take_{idx}"), f"take_{idx}")
-                entry = {"id": int(rec["id"]), "label": rec["label"] or ""}
-                if not parsed:
-                    entry["embedded"] = False
-                    entry["reason"] = "invalid_data_url"
-                    manifest_assets["recordings"].append(entry)
-                    continue
-                mime, raw = parsed
-                ext = ext_for_mime(mime)
-                fname = f"{idx:02d}_{label}{ext}"
-                rel = f"assets/recordings/{fname}"
-                zf.writestr(rel, raw)
-                entry["embedded"] = True
-                entry["path"] = rel
-                entry["mime"] = mime
-                entry["size_bytes"] = len(raw)
-                manifest_assets["recordings"].append(entry)
-            zf.writestr("assets/manifest.json", json.dumps(manifest_assets, ensure_ascii=False, indent=2))
-        bundle.seek(0)
+            gp_row = conn.execute(
+                "SELECT gp_data, filename FROM song_gp_file WHERE song_id = ?", (sid,)
+            ).fetchone()
+
+        payload, zip_filename = build_registration_zip(
+            sid=sid,
+            song=song,
+            images=list(images),
+            recordings=list(recordings),
+            musicxml=musicxml,
+            gp_row=gp_row,
+            licensing_cfg=licensing_cfg if isinstance(licensing_cfg, dict) else {},
+        )
         return Response(
-            bundle.getvalue(),
+            payload,
             mimetype="application/zip",
             headers={"Content-Disposition": f'attachment; filename="{zip_filename}"'},
         )
+
+    @app.route("/api/songs/<int:sid>/registration-package.zip", methods=["GET"])
+    @app.route("/api/songs/<int:sid>/legal-bundle.zip", methods=["GET"])
+    @limiter.limit("20 per minute")
+    def api_song_registration_package(sid: int):
+        return _registration_package_response(sid)
     
     @app.route("/api/songs/<int:sid>/relations", methods=["GET"])
     @limiter.limit("120 per minute")
@@ -1939,6 +2276,208 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
             if cur.rowcount == 0:
                 abort(404)
         return jsonify({"ok": True})
+
+    @app.route("/api/songs/<int:sid>/tone-assets", methods=["GET", "POST"])
+    @limiter.limit("60 per minute")
+    def api_tone_assets(sid: int):
+        with db() as conn:
+            ensure_song_exists(conn, sid)
+            if request.method == "GET":
+                rows = conn.execute(
+                    "SELECT * FROM song_tone_assets WHERE song_id = ? ORDER BY instrument ASC, label ASC, id ASC",
+                    (sid,),
+                ).fetchall()
+                return jsonify([tone_row_public(dict(r)) for r in rows])
+        data = request.get_json(silent=True) or {}
+        is_multipart = bool(request.files) or (
+            request.content_type and "multipart/form-data" in request.content_type.lower()
+        )
+        label = "Tone"
+        instrument = "guitar"
+        asset_kind = "ir"
+        chain_json = "{}"
+        sim_preset = None
+        gain = 1.0
+        notes = None
+        source_device = None
+        arrangement_id = None
+        arrangement_track_id = None
+        mime_type = None
+        file_name = None
+        url = ""
+        if is_multipart:
+            uploaded = request.files.get("file")
+            if uploaded is None:
+                abort(400, description="'file' is required")
+            payload = uploaded.read() or b""
+            if not payload:
+                abort(400, description="empty tone upload")
+            mime_type = (uploaded.mimetype or "audio/wav").strip().lower()
+            file_name = optional_text_guarded({"file_name": uploaded.filename}, "file_name", 180)
+            url = encode_upload_as_data_url(payload, mime_type)
+            label = optional_text_guarded({"label": request.form.get("label")}, "label", 120) or (
+                (file_name or "IR").rsplit(".", 1)[0][:120]
+            )
+            instrument = normalize_tone_instrument(request.form.get("instrument"))
+            asset_kind = normalize_tone_asset_kind(request.form.get("asset_kind"))
+            chain_json = normalize_chain_json(request.form.get("chain_json"))
+            sim_preset = normalize_sim_preset(request.form.get("sim_preset"))
+            gain = normalize_gain(request.form.get("gain"))
+            notes = optional_text_guarded({"notes": request.form.get("notes")}, "notes", MAX_TEXT_SHORT)
+            source_device = optional_text_guarded(
+                {"source_device": request.form.get("source_device")}, "source_device", 120
+            )
+            raw_aid = request.form.get("arrangement_id")
+            raw_tid = request.form.get("arrangement_track_id")
+            arrangement_id = int(raw_aid) if raw_aid not in (None, "") else None
+            arrangement_track_id = int(raw_tid) if raw_tid not in (None, "") else None
+        else:
+            label = required_text_guarded(data, "label", 120)
+            instrument = normalize_tone_instrument(data.get("instrument"))
+            asset_kind = normalize_tone_asset_kind(data.get("asset_kind"))
+            chain_json = normalize_chain_json(data.get("chain_json") or data.get("chain"))
+            sim_preset = normalize_sim_preset(data.get("sim_preset"))
+            gain = normalize_gain(data.get("gain"))
+            notes = optional_text_guarded(data, "notes", MAX_TEXT_SHORT)
+            source_device = optional_text_guarded(data, "source_device", 120)
+            arrangement_id = data.get("arrangement_id")
+            arrangement_track_id = data.get("arrangement_track_id")
+            if "url" in data:
+                url = required_data_url_guarded(
+                    data, "url", MAX_TONE_DATA_URL_CHARS, MAX_TONE_UPLOAD_BYTES
+                )
+                mime_type = optional_text_guarded(data, "mime_type", 80)
+                file_name = optional_text_guarded(data, "file_name", 180)
+            else:
+                abort(400, description="url or multipart file required")
+        ts = now_iso()
+        with db() as conn:
+            ensure_song_exists(conn, sid)
+            if arrangement_id is not None:
+                row = conn.execute(
+                    "SELECT 1 FROM song_arrangements WHERE id = ? AND song_id = ?",
+                    (arrangement_id, sid),
+                ).fetchone()
+                if not row:
+                    abort(400, description="arrangement_id does not belong to song")
+            cur = conn.execute(
+                """
+                INSERT INTO song_tone_assets (
+                  song_id, arrangement_id, arrangement_track_id, label, instrument, asset_kind,
+                  mime_type, file_name, url, chain_json, sim_preset, gain, notes, source_device,
+                  created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    sid,
+                    arrangement_id,
+                    arrangement_track_id,
+                    label,
+                    instrument,
+                    asset_kind,
+                    mime_type,
+                    file_name,
+                    url,
+                    chain_json,
+                    sim_preset,
+                    gain,
+                    notes,
+                    source_device,
+                    ts,
+                    ts,
+                ),
+            )
+            asset_id = int(cur.lastrowid)
+            row = conn.execute("SELECT * FROM song_tone_assets WHERE id = ?", (asset_id,)).fetchone()
+        return jsonify(tone_row_public(dict(row))), 201
+
+    @app.route("/api/songs/<int:sid>/tone-assets/<int:tid>", methods=["PATCH", "DELETE"])
+    @limiter.limit("80 per minute")
+    def api_tone_asset(sid: int, tid: int):
+        if request.method == "DELETE":
+            with db() as conn:
+                cur = conn.execute(
+                    "DELETE FROM song_tone_assets WHERE id = ? AND song_id = ?",
+                    (tid, sid),
+                )
+                if cur.rowcount == 0:
+                    abort(404)
+            return jsonify({"ok": True})
+        data = request.get_json(silent=True) or {}
+        fields: list[str] = []
+        values: list[object] = []
+        for key, col in [
+            ("label", "label"),
+            ("instrument", "instrument"),
+            ("asset_kind", "asset_kind"),
+            ("sim_preset", "sim_preset"),
+            ("notes", "notes"),
+            ("source_device", "source_device"),
+            ("arrangement_id", "arrangement_id"),
+            ("arrangement_track_id", "arrangement_track_id"),
+        ]:
+            if key not in data:
+                continue
+            if key == "label":
+                fields.append(f"{col} = ?")
+                values.append(required_text_guarded(data, "label", 120))
+            elif key == "instrument":
+                fields.append(f"{col} = ?")
+                values.append(normalize_tone_instrument(data.get("instrument")))
+            elif key == "asset_kind":
+                fields.append(f"{col} = ?")
+                values.append(normalize_tone_asset_kind(data.get("asset_kind")))
+            elif key == "sim_preset":
+                fields.append(f"{col} = ?")
+                values.append(normalize_sim_preset(data.get("sim_preset")))
+            elif key in {"notes", "source_device"}:
+                fields.append(f"{col} = ?")
+                values.append(optional_text_guarded(data, key, 120 if key == "source_device" else MAX_TEXT_SHORT))
+            else:
+                raw = data.get(key)
+                fields.append(f"{col} = ?")
+                values.append(int(raw) if raw not in (None, "") else None)
+        if "gain" in data:
+            fields.append("gain = ?")
+            values.append(normalize_gain(data.get("gain")))
+        if "chain_json" in data or "chain" in data:
+            fields.append("chain_json = ?")
+            values.append(normalize_chain_json(data.get("chain_json") or data.get("chain")))
+        if not fields:
+            abort(400, description="no fields to update")
+        fields.append("updated_at = ?")
+        values.append(now_iso())
+        values.extend([tid, sid])
+        with db() as conn:
+            cur = conn.execute(
+                f"UPDATE song_tone_assets SET {', '.join(fields)} WHERE id = ? AND song_id = ?",
+                values,
+            )
+            if cur.rowcount == 0:
+                abort(404)
+            row = conn.execute("SELECT * FROM song_tone_assets WHERE id = ?", (tid,)).fetchone()
+        return jsonify(tone_row_public(dict(row)))
+
+    @app.route("/api/songs/<int:sid>/tone-pack.zip", methods=["GET"])
+    @limiter.limit("20 per minute")
+    def api_tone_pack(sid: int):
+        with db() as conn:
+            ensure_song_exists(conn, sid)
+            song = conn.execute("SELECT title FROM songs WHERE id = ?", (sid,)).fetchone()
+            rows = conn.execute(
+                "SELECT * FROM song_tone_assets WHERE song_id = ? ORDER BY id ASC",
+                (sid,),
+            ).fetchall()
+        if not rows:
+            abort(404, description="no tone assets for song")
+        title = str(song["title"] if song else f"song-{sid}")
+        payload = build_tone_pack_zip(title, [dict(r) for r in rows])
+        safe = re.sub(r"[^\w\-]+", "-", title.lower()).strip("-") or f"song-{sid}"
+        return Response(
+            payload,
+            mimetype="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{safe}-tone-pack.zip"'},
+        )
     
     @app.route("/api/songs/<int:sid>/images", methods=["POST"])
     @limiter.limit("35 per minute")
@@ -1987,7 +2526,7 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
     @limiter.limit("90 per minute")
     def api_albums():
         if request.method == "GET":
-            with db() as conn: return jsonify([dict(r) for r in conn.execute("SELECT * FROM albums ORDER BY created_at DESC").fetchall()])
+            with db() as conn: return jsonify([dict(r) for r in conn.execute("SELECT * FROM albums ORDER BY created_at DESC LIMIT 200").fetchall()])
         data = request.get_json() or {}
         with db() as conn:
             cur = conn.execute("INSERT INTO albums (title, created_at) VALUES (?, ?)", (required_text_guarded(data, "title", 180), now_iso()))
@@ -2037,7 +2576,17 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
     @app.route("/api/songs/<int:sid>/history", methods=["GET"])
     @limiter.limit("120 per minute")
     def api_get_song_history(sid: int):
-        with db() as conn: return jsonify([dict(r) for r in conn.execute("SELECT lyrics, author, created_at FROM song_lyrics_history WHERE song_id = ? ORDER BY id DESC LIMIT 50", (sid,)).fetchall()])
+        with db() as conn:
+            rows = conn.execute(
+                "SELECT id, lyrics, author, created_at FROM song_lyrics_history WHERE song_id = ? ORDER BY id DESC LIMIT 50",
+                (sid,),
+            ).fetchall()
+            out = []
+            for row in rows:
+                item = dict(row)
+                item["author"] = resolve_history_author_display(conn, item.get("author"))
+                out.append(item)
+            return jsonify(out)
 
     @app.route("/api/songs/<int:sid>/arrangements", methods=["GET", "POST"])
     @limiter.limit("90 per minute")
@@ -2246,6 +2795,7 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
             revision, ok = upsert_track_score(conn, tid, raw, client_revision)
             if not ok:
                 return jsonify({"error": "revision_conflict", "server_revision": revision}), 409
+            patch_song_duration_from_track_score(conn, tid, raw)
         return ("", 204, {"X-Revision": str(revision)})
 
     @app.route("/api/arrangement-tracks/<int:tid>/tab", methods=["GET", "PUT"])
@@ -2276,6 +2826,9 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
                 )
         data = request.get_json(silent=True) or {}
         tab_text = str(data.get("tab_text") or "")
+        allow_empty_tab = bool(data.get("allow_empty_tab"))
+        if not tab_text.strip() and not allow_empty_tab:
+            abort(400, description="tab_text cannot be empty (set allow_empty_tab=true to clear intentionally)")
         ensure_size(tab_text, MAX_TEXT_LONG, "tab_text")
         tab_instrument = normalize_track_instrument(data.get("tab_instrument") or "guitar")
         sections_obj = data.get("sections_json") if isinstance(data.get("sections_json"), dict) else {}
@@ -2312,6 +2865,9 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
             if direction == "score_to_tab":
                 # Conversion is currently client-driven. Server stores provided projection.
                 tab_text = str(data.get("tab_text") or "")
+                allow_empty_tab = bool(data.get("allow_empty_tab"))
+                if not tab_text.strip() and not allow_empty_tab:
+                    abort(400, description="tab_text cannot be empty (set allow_empty_tab=true to clear intentionally)")
                 tab_instrument = normalize_track_instrument(data.get("tab_instrument") or "guitar")
                 ensure_size(tab_text, MAX_TEXT_LONG, "tab_text")
                 client_tab_revision = data.get("tab_revision")
@@ -2368,6 +2924,54 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
             )
             default_track = ensure_default_track(conn, sid)
             upsert_track_score(conn, int(default_track["id"]), raw, None)
+        return ("", 204)
+
+    MAX_GP_BYTES = 20 * 1024 * 1024  # 20 MB
+
+    @app.route("/api/songs/<int:sid>/gpfile", methods=["GET", "PUT", "DELETE"])
+    @limiter.limit("30 per minute")
+    def api_gp_file(sid: int):
+        if request.method == "GET":
+            with db() as conn:
+                ensure_song_exists(conn, sid)
+                row = conn.execute(
+                    "SELECT gp_data, filename FROM song_gp_file WHERE song_id = ?", (sid,)
+                ).fetchone()
+            if not row:
+                return ("", 204)
+            filename = row["filename"] or "score.gp"
+            return (
+                bytes(row["gp_data"]),
+                200,
+                {
+                    "Content-Type": "application/octet-stream",
+                    "Content-Disposition": f'attachment; filename="{filename}"',
+                },
+            )
+        if request.method == "DELETE":
+            require_active_non_viewer()
+            with db() as conn:
+                ensure_song_exists(conn, sid)
+                conn.execute("DELETE FROM song_gp_file WHERE song_id = ?", (sid,))
+            return ("", 204)
+        # PUT
+        require_active_non_viewer()
+        raw = request.get_data()
+        if len(raw) > MAX_GP_BYTES:
+            abort(413, description=f"GP file exceeds {MAX_GP_BYTES // (1024*1024)} MB limit")
+        if len(raw) == 0:
+            abort(400, description="empty GP file")
+        filename = (request.headers.get("X-Filename") or "score.gp").strip()[:120]
+        with db() as conn:
+            ensure_song_exists(conn, sid)
+            conn.execute(
+                "INSERT INTO song_gp_file (song_id, gp_data, filename, size_bytes, updated_at)"
+                " VALUES (?, ?, ?, ?, ?)"
+                " ON CONFLICT(song_id) DO UPDATE SET"
+                "   gp_data=excluded.gp_data, filename=excluded.filename,"
+                "   size_bytes=excluded.size_bytes, updated_at=excluded.updated_at",
+                (sid, raw, filename, len(raw), now_iso()),
+            )
         return ("", 204)
 
     @app.route("/api/transcription/jobs", methods=["POST"])
@@ -2488,6 +3092,52 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
             abort(503, description=str(exc))
         ensure_size(xml_text, MAX_MUSICXML_BYTES, "musicxml")
         return jsonify({"ok": True, "musicxml": xml_text, "meta": meta, "saved": False})
+
+    @app.route("/api/milestones", methods=["GET", "POST"])
+    @limiter.limit("60 per minute")
+    def api_milestones():
+        with db() as conn:
+            if request.method == "GET":
+                return jsonify(list_timeline_events(conn))
+            require_admin_or_bootstrap_settings()
+            data = request.get_json(force=True) or {}
+            title = required_text_guarded(data, "title", 180)
+            date  = required_text_guarded(data, "date", 20)
+            desc  = optional_text_guarded(data, "description", 1000) or ""
+            now   = now_iso()
+            cur = conn.execute(
+                "INSERT INTO band_milestones (date, title, description, created_at, updated_at) VALUES (?,?,?,?,?)",
+                (date, title, desc, now, now),
+            )
+            conn.commit()
+            return jsonify({"id": cur.lastrowid, "date": date, "title": title, "description": desc}), 201
+
+    @app.route("/api/milestones/<int:mid>", methods=["PATCH", "DELETE"])
+    @limiter.limit("60 per minute")
+    def api_milestone_detail(mid: int):
+        require_admin_or_bootstrap_settings()
+        if mid < 0:
+            abort(400, description="automatic timeline entries cannot be edited or deleted")
+        with db() as conn:
+            if request.method == "DELETE":
+                conn.execute("DELETE FROM band_milestones WHERE id = ?", (mid,))
+                conn.commit()
+                return jsonify({"ok": True})
+            data = request.get_json(force=True) or {}
+            fields: list[str] = []
+            values: list[object] = []
+            if "title" in data:
+                fields.append("title = ?"); values.append(required_text_guarded(data, "title", 180))
+            if "date" in data:
+                fields.append("date = ?"); values.append(required_text_guarded(data, "date", 20))
+            if "description" in data:
+                fields.append("description = ?"); values.append(optional_text_guarded(data, "description", 1000) or "")
+            if fields:
+                fields.append("updated_at = ?"); values.append(now_iso())
+                values.append(mid)
+                conn.execute(f"UPDATE band_milestones SET {', '.join(fields)} WHERE id = ?", values)
+                conn.commit()
+            return jsonify({"ok": True})
 
     @app.route("/api/songs/<int:sid>/transcribe-audio", methods=["POST"])
     @limiter.limit("8 per minute")

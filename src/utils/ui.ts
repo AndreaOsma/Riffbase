@@ -2,6 +2,8 @@
  * Shared UI primitives: confirm dialogs, save spinners, list keyboard shortcuts.
  */
 
+import { t } from "../i18n";
+
 type ConfirmOptions = {
   title?: string;
   message: string;
@@ -66,14 +68,14 @@ export function createSaveStatusController(target: HTMLElement | null): SaveStat
   return {
     saving() {
       if (timer) window.clearTimeout(timer);
-      set("Guardando...", "status-saving");
+      set(t("uiSaving"), "status-saving");
     },
     saved() {
       if (timer) window.clearTimeout(timer);
-      set("Guardado", "status-saved");
+      set(t("uiSaved"), "status-saved");
       timer = window.setTimeout(() => set(""), 1800);
     },
-    error(message = "Error al guardar") {
+    error(message = t("uiSaveError")) {
       if (timer) window.clearTimeout(timer);
       set(message, "status-error");
       timer = window.setTimeout(() => set(""), 2200);
@@ -90,12 +92,12 @@ export function confirmAction(opts: ConfirmOptions): Promise<boolean> {
     const overlay = document.createElement("div");
     overlay.className = "confirm-overlay";
     overlay.innerHTML = `
-      <div class="confirm-dialog" role="dialog" aria-modal="true" aria-label="${opts.title || "Confirmación"}">
+      <div class="confirm-dialog" role="dialog" aria-modal="true" aria-label="${opts.title || t("uiConfirmTitle")}">
         ${opts.title ? `<h3>${opts.title}</h3>` : ""}
         <p>${opts.message}</p>
         <div class="confirm-actions">
-          <button type="button" class="btn btn-ghost confirm-cancel">${opts.cancelText || "Cancelar"}</button>
-          <button type="button" class="btn ${opts.danger ? "confirm-danger" : "btn-primary"} confirm-ok">${opts.confirmText || "Confirmar"}</button>
+          <button type="button" class="btn btn-ghost confirm-cancel">${opts.cancelText || t("commonCancel")}</button>
+          <button type="button" class="btn ${opts.danger ? "confirm-danger" : "btn-primary"} confirm-ok">${opts.confirmText || t("uiConfirmOk")}</button>
         </div>
       </div>
     `;
@@ -127,13 +129,13 @@ export function promptTextAction(opts: PromptTextOptions): Promise<string | null
     const overlay = document.createElement("div");
     overlay.className = "confirm-overlay";
     overlay.innerHTML = `
-      <div class="confirm-dialog" role="dialog" aria-modal="true" aria-label="${opts.title || "Input"}">
+      <div class="confirm-dialog" role="dialog" aria-modal="true" aria-label="${opts.title || t("uiInputTitle")}">
         ${opts.title ? `<h3>${opts.title}</h3>` : ""}
         ${opts.message ? `<p>${opts.message}</p>` : ""}
         <input id="confirm-text-input" type="text" style="width:100%; margin-top:0.4rem;" placeholder="${opts.placeholder || ""}" value="${opts.defaultValue || ""}" />
         <div class="confirm-actions">
-          <button type="button" class="btn btn-ghost confirm-cancel">${opts.cancelText || "Cancelar"}</button>
-          <button type="button" class="btn btn-primary confirm-ok">${opts.confirmText || "Aceptar"}</button>
+          <button type="button" class="btn btn-ghost confirm-cancel">${opts.cancelText || t("commonCancel")}</button>
+          <button type="button" class="btn btn-primary confirm-ok">${opts.confirmText || t("commonAccept")}</button>
         </div>
       </div>
     `;
@@ -164,13 +166,13 @@ export function promptSelectAction(opts: PromptSelectOptions): Promise<string | 
       .map((op) => `<option value="${op.value}">${op.label}</option>`)
       .join("");
     overlay.innerHTML = `
-      <div class="confirm-dialog" role="dialog" aria-modal="true" aria-label="${opts.title || "Select"}">
+      <div class="confirm-dialog" role="dialog" aria-modal="true" aria-label="${opts.title || t("uiSelectTitle")}">
         ${opts.title ? `<h3>${opts.title}</h3>` : ""}
         ${opts.message ? `<p>${opts.message}</p>` : ""}
         <select id="confirm-select-input" style="width:100%; margin-top:0.4rem;">${options}</select>
         <div class="confirm-actions">
-          <button type="button" class="btn btn-ghost confirm-cancel">${opts.cancelText || "Cancelar"}</button>
-          <button type="button" class="btn btn-primary confirm-ok">${opts.confirmText || "Aceptar"}</button>
+          <button type="button" class="btn btn-ghost confirm-cancel">${opts.cancelText || t("commonCancel")}</button>
+          <button type="button" class="btn btn-primary confirm-ok">${opts.confirmText || t("commonAccept")}</button>
         </div>
       </div>
     `;
@@ -199,14 +201,14 @@ export function promptTrackAction(opts: PromptTrackOptions): Promise<{ instrumen
     overlay.className = "confirm-overlay";
     const options = opts.instruments.map((it) => `<option value="${it.value}">${it.label}</option>`).join("");
     overlay.innerHTML = `
-      <div class="confirm-dialog" role="dialog" aria-modal="true" aria-label="${opts.title || "Track"}">
+      <div class="confirm-dialog" role="dialog" aria-modal="true" aria-label="${opts.title || t("uiTrackTitle")}">
         ${opts.title ? `<h3>${opts.title}</h3>` : ""}
         ${opts.message ? `<p>${opts.message}</p>` : ""}
         <select id="track-instrument-input" style="width:100%; margin-top:0.4rem;">${options}</select>
         <input id="track-label-input" type="text" style="width:100%; margin-top:0.5rem;" placeholder="${opts.labelPlaceholder || ""}" value="${opts.defaultLabel || ""}" />
         <div class="confirm-actions">
-          <button type="button" class="btn btn-ghost confirm-cancel">${opts.cancelText || "Cancelar"}</button>
-          <button type="button" class="btn btn-primary confirm-ok">${opts.confirmText || "Aceptar"}</button>
+          <button type="button" class="btn btn-ghost confirm-cancel">${opts.cancelText || t("commonCancel")}</button>
+          <button type="button" class="btn btn-primary confirm-ok">${opts.confirmText || t("commonAccept")}</button>
         </div>
       </div>
     `;

@@ -2,6 +2,8 @@
  * Small helpers for working with MusicXML as text or DOM.
  */
 
+import { t } from "../i18n";
+
 export function escapeXml(s: string): string {
   return s
     .replace(/&/g, "&amp;")
@@ -30,6 +32,6 @@ export function directChildText(node: Element, tagName: string): string {
 export function parseMusicXml(xml: string): Document {
   const doc = new DOMParser().parseFromString(xml, "application/xml");
   const parseErr = doc.querySelector("parsererror");
-  if (parseErr) throw new Error("Invalid MusicXML.");
+  if (parseErr) throw new Error(t("musicxmlInvalid"));
   return doc;
 }

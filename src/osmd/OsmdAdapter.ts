@@ -5,6 +5,7 @@
  */
 
 import { OpenSheetMusicDisplay } from "opensheetmusicdisplay";
+import { resolvedAppearanceTheme } from "../app/appearance-mode";
 import { countMusicXmlMeasures, estimateCursorStepsFromMusicXml } from "../utils/musicxml-measures";
 
 export type OsmdLoadOptions = {
@@ -59,7 +60,7 @@ export class OsmdAdapter {
       disableCursor: false,
       followCursor: true,
       pageFormat: enablePaged ? "A4_P" : "Endless",
-      darkMode: false,
+      darkMode: resolvedAppearanceTheme() === "dark",
       ...(useSlice ? { drawFromMeasureNumber: 1, drawUpToMeasureNumber: cap } : {}),
     });
     await this.osmd.load(xml);
@@ -320,6 +321,18 @@ export class OsmdAdapter {
     } catch {
       return null;
     }
+  }
+
+  loadScore(xml: string): Promise<void> {
+    return this.load(xml, this.zoom);
+  }
+
+  render(): Promise<void> {
+    return this.osmd?.render() ?? Promise.resolve();
+  }
+
+  goToMeasure(target: number): number {
+    return this.jumpToMeasure(target, this.steps);
   }
 
   get isReady(): boolean {

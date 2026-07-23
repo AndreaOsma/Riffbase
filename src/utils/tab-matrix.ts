@@ -8,7 +8,6 @@ export const TAB_STEPS_PER_MEASURE = 16;
 export const TAB_MIN_STEPS = 16;
 export const TAB_GUITAR_ORDER = ["E", "B", "G", "D", "A", "E6"] as const;
 export const TAB_BASS_ORDER = ["G", "D", "A", "E"] as const;
-export const TAB_KEYBOARD_ORDER = ["C5", "A4", "F4", "C4"] as const;
 
 export type TabMatrix = {
   order: string[];
@@ -56,7 +55,6 @@ const BASS_CHORD_SHAPES: Record<string, readonly string[]> = {
 export function tabOrderForInstrument(instrument: TabInstrument): string[] {
   if (instrument === "bass") return [...TAB_BASS_ORDER];
   if (instrument === "drums") return ["HH", "SD", "BD", "LT", "HT", "FT", "CR", "RD"];
-  if (instrument === "keyboard") return [...TAB_KEYBOARD_ORDER];
   return [...TAB_GUITAR_ORDER];
 }
 

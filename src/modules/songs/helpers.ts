@@ -2,43 +2,89 @@
  * Song list helpers: lyrics formatting, best audio URL, tab preview grid.
  */
 
+import { formatTime } from "../../utils/format-time";
 import { escapeHtml } from "../../utils/sanitize";
+import { t } from "../../i18n";
+import type { LyricsSection, RecordingRow } from "../../types/api";
 
 export { renderTabPreviewGrid } from "../../utils/tab-preview-grid";
 export type { TabPreviewGridOptions } from "../../utils/tab-preview-grid";
 
-/**
- * Turns structured lyrics JSON into readable HTML with section headings.
- */
 export const formatLyrics = (raw: string): string => {
   try {
     if (!raw || raw.trim() === "") return "(No lyrics)";
-    const parsed = JSON.parse(raw);
+    let parsed: LyricsSection[];
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return `<div class="lyrics-plain">${escapeHtml(raw)}</div>`;
+    }
+
     if (!Array.isArray(parsed)) return escapeHtml(raw);
+
     return parsed
       .flatMap((sec) => {
         const rawRepeats = sec?.repeat ?? sec?.repeats ?? sec?.times ?? 1;
         const repeats = Math.max(1, Math.min(12, Number.parseInt(String(rawRepeats), 10) || 1));
+
         return Array.from({ length: repeats }, (_, idx) => {
-          const voice = String(sec?.voice || "").trim();
-          const voiceTag = voice ? ` <span class="voice-tag voice-tag-${escapeHtml(voice.toLowerCase())}">${escapeHtml(voice.toUpperCase())}</span>` : "";
-          const repeatTag = repeats > 1 ? ` <span class="voice-tag">x${idx + 1}/${repeats}</span>` : "";
-          return `<strong>${escapeHtml(String(sec?.type || "?").toUpperCase())}${voiceTag}${repeatTag}</strong>\n${escapeHtml(sec?.text || "")}`;
+          const type = String(sec?.type || "verso").toUpperCase();
+          const voice = String(sec?.voice || "all").toLowerCase();
+          const repeatTag = repeats > 1 ? ` <span class="lyrics-repeat-tag">x${idx + 1}/${repeats}</span>` : "";
+
+          return `
+            <div class="lyrics-block voice-${voice}">
+              <header class="lyrics-section-header">
+                <span class="lyrics-type-label">${escapeHtml(type)}</span>
+                <span class="lyrics-voice-badge">${escapeHtml(voice.toUpperCase())}</span>
+                ${repeatTag}
+              </header>
+              <div class="lyrics-text-content">${escapeHtml(sec?.text || "").replace(/\n/g, "<br/>")}</div>
+            </div>
+          `;
         });
       })
-      .join("\n\n");
+      .join("");
   } catch {
-    return escapeHtml(raw || "(No lyrics)");
+    return `<div class="lyrics-plain">${escapeHtml(raw || "(No lyrics)")}</div>`;
   }
 };
 
-/**
- * Picks the best recording URL: preferred flag wins, else most recent.
- */
-export const getBestAudioUrl = (song: any): string | null => {
+export const getBestAudioUrl = (song: {
+  recordings?: RecordingRow[];
+  preview_audio_url?: string | null;
+}): string | null => {
+  const preview = String(song.preview_audio_url || "").trim();
+  if (preview) return preview;
   if (!song.recordings || !song.recordings.length) return null;
-  const pref = song.recordings.find((r: any) => r.is_preferred);
-  if (pref) return pref.url;
-  return song.recordings[0].url;
+  const pref = song.recordings.find((r) => r.is_preferred && String(r.url || "").trim());
+  if (pref?.url) return pref.url;
+  const master = song.recordings.find(
+    (r) => String(r.recording_type || "").trim().toLowerCase() === "master" && String(r.url || "").trim(),
+  );
+  if (master?.url) return master.url;
+  const any = song.recordings.find((r) => String(r.url || "").trim());
+  return any?.url || null;
 };
 
+/** Inline Original / Cover label for song list rows (matches DB values Original, Cover). */
+export function songTypeListMarkup(
+  songType: string | null | undefined,
+  fontSize = "0.66rem",
+): string {
+  const norm = String(songType || "").trim().toLowerCase();
+  const label =
+    norm === "cover" ? t("songsTypeCover") : norm === "original" ? t("songsTypeOriginal") : "";
+  if (!label) return "";
+  return `<span class="song-type-list-label" style="font-size:${fontSize}; color:var(--muted); flex-shrink:0;">${escapeHtml(label)}</span>`;
+}
+
+/** Compact m:ss label for song list rows when duration_seconds is set. */
+export function songDurationListMarkup(
+  durationSeconds: number | null | undefined,
+  fontSize = "0.66rem",
+): string {
+  const n = Number(durationSeconds);
+  if (!Number.isFinite(n) || n <= 0) return "";
+  return `<span class="song-duration-list-label" style="font-size:${fontSize}; color:var(--muted); flex-shrink:0;">${formatTime(n)}</span>`;
+}

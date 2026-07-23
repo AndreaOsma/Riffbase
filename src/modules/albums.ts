@@ -6,22 +6,22 @@ import { API_ALBUMS, API_SONGS } from "../config";
 import { t } from "../i18n";
 import { fetchJson, fetchOk } from "../utils/http";
 import { escapeHtml } from "../utils/sanitize";
+import { renderAlbumCoverThumb } from "../utils/album-cover";
 import { confirmAction } from "../utils/ui";
+import type { AlbumRow, AlbumSongRef, ShowToast } from "../types/api";
+import type { SongRow } from "./songs/types";
 
-/**
- * Renders the album detail page (cover, tracks, metadata).
- */
-export const renderAlbumDetail = (container: HTMLElement, aid_param: string, showToast: Function) => {
+export const renderAlbumDetail = (container: HTMLElement, aid_param: string, showToast: ShowToast) => {
   const fetchAlbum = async () => {
-    const album = await fetchJson<any>(`${API_ALBUMS}/${aid_param}`, { credentials: "same-origin" });
-    const allSongs = await fetchJson<any[]>(API_SONGS, { credentials: "same-origin" });
+    const album = await fetchJson<AlbumRow>(`${API_ALBUMS}/${aid_param}`, { credentials: "same-origin" });
+    const allSongs = await fetchJson<SongRow[]>(API_SONGS, { credentials: "same-origin" });
 
     container.innerHTML = `
       <div class="detail-topbar">
         <nav class="breadcrumb">
           <a href="/?view=albums">${t("menuAlbums")}</a>
           <span>/</span>
-          <span>${t("crumbDetail")}</span>
+          <span>${t("menuAlbumDetail")}</span>
         </nav>
         <div class="detail-title-row">
           <div class="stack" style="gap:0.3rem;">
@@ -36,7 +36,7 @@ export const renderAlbumDetail = (container: HTMLElement, aid_param: string, sho
         <div class="panel">
           <h2>${t("albumDetailSettings")}</h2>
           <div id="album-cover-view" style="width:100%; aspect-ratio:1; background:rgba(0,0,0,0.2); border-radius:12px; overflow:hidden; display:flex; align-items:center; justify-content:center; margin-bottom:1.5rem; border:1px solid var(--border);">
-            ${album.cover_url ? `<img src="${escapeHtml(album.cover_url)}" style="width:100%; height:100%; object-fit:cover;" />` : `<p style="color:var(--muted);">${t("albumNoCover")}</p>`}
+            ${renderAlbumCoverThumb(album.cover_url, "detail")}
           </div>
           
           <div class="stack" style="gap:1rem;">
@@ -61,6 +61,7 @@ export const renderAlbumDetail = (container: HTMLElement, aid_param: string, sho
             <div class="stack" style="gap:0.4rem;">
               <label style="font-size:0.8rem; color:var(--muted);">${t("albumChangeCover")}</label>
               <input type="file" id="input-album-cover" accept="image/*" />
+              <button class="btn btn-ghost" id="btn-remove-album-cover" style="color:#ff8080;">${t("albumRemoveCoverBtn")}</button>
             </div>
             
             <button class="btn btn-primary" id="btn-save-album-meta" style="width:100%;">${t("albumSaveChanges")}</button>
@@ -72,11 +73,11 @@ export const renderAlbumDetail = (container: HTMLElement, aid_param: string, sho
           <h2>${t("albumRepertoire")}</h2>
           <div id="album-songs-list" class="stack" style="gap:0.75rem; margin-bottom:1.5rem;"></div>
           
-          <div id="add-song-container" class="stack" style="gap:0.5rem; border-top:1px solid var(--border); padding-top:1.5rem; display:${(album.album_type === 'Single' && album.songs?.length >= 1) ? 'none' : 'flex'};">
+          <div id="add-song-container" class="stack" style="gap:0.5rem; border-top:1px solid var(--border); padding-top:1.5rem; display:${(album.album_type === 'Single' && (album.songs?.length ?? 0) >= 1) ? 'none' : 'flex'};">
             <label style="font-size:0.8rem; color:var(--muted);">${t("albumAddExistingSong")}</label>
             <div style="display:flex; gap:0.5rem;">
               <select id="select-add-song-album" style="flex:1;">
-                ${allSongs.map((s: any) => `<option value="${s.id}">${escapeHtml(s.title)}</option>`).join("")}
+                ${allSongs.map((s: SongRow) => `<option value="${s.id}">${escapeHtml(s.title)}</option>`).join("")}
               </select>
               <button class="btn btn-primary" id="btn-add-song-album">+</button>
             </div>
@@ -86,12 +87,12 @@ export const renderAlbumDetail = (container: HTMLElement, aid_param: string, sho
     `;
 
     const list = document.getElementById("album-songs-list")!;
-    list.innerHTML = (album.songs || []).map((s: any, idx: number) => `
+    list.innerHTML = (album.songs || []).map((s: AlbumSongRef, idx: number) => `
       <div class="panel song-row" data-id="${s.id}" style="display:flex; justify-content:space-between; align-items:center; background:rgba(255,255,255,0.02);">
         <div style="display:flex; align-items:center; gap:1rem;">
           <span style="opacity:0.3; font-size:0.8rem; font-weight:700;">${idx + 1}</span>
           <div style="display:flex; flex-direction:column;">
-            <a href="/?view=song&song=${s.id}" style="color:white; text-decoration:none; font-weight:700;">${escapeHtml(s.title)}</a>
+            <a href="/?view=song&song=${s.id}" style="color:var(--text); text-decoration:none; font-weight:700;">${escapeHtml(s.title)}</a>
             ${s.published ? `<span style="font-size:0.65rem; color:var(--accent);">${t("songPublishedAt", { at: escapeHtml(s.published_at || "---") })}</span>` : `<span style="font-size:0.65rem; color:var(--muted);">${t("songDraft")}</span>`}
           </div>
         </div>
@@ -103,7 +104,7 @@ export const renderAlbumDetail = (container: HTMLElement, aid_param: string, sho
       </div>
     `).join("");
 
-    const updateOrder = async (newSongs: any[]) => {
+    const updateOrder = async (newSongs: AlbumSongRef[]) => {
       await fetchOk(`${API_ALBUMS}/${aid_param}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -115,9 +116,9 @@ export const renderAlbumDetail = (container: HTMLElement, aid_param: string, sho
 
     list.querySelectorAll(".move-up").forEach(b => b.addEventListener("click", () => {
       const id = (b as any).dataset.id;
-      const idx = album.songs.findIndex((s:any) => String(s.id) === id);
+      const idx = (album.songs ?? []).findIndex((s: AlbumSongRef) => String(s.id) === id);
       if (idx > 0) {
-        const arr = [...album.songs];
+        const arr = [...(album.songs ?? [])];
         [arr[idx-1], arr[idx]] = [arr[idx], arr[idx-1]];
         updateOrder(arr);
       }
@@ -125,9 +126,9 @@ export const renderAlbumDetail = (container: HTMLElement, aid_param: string, sho
 
     list.querySelectorAll(".move-down").forEach(b => b.addEventListener("click", () => {
       const id = (b as any).dataset.id;
-      const idx = album.songs.findIndex((s:any) => String(s.id) === id);
-      if (idx < album.songs.length - 1) {
-        const arr = [...album.songs];
+      const idx = (album.songs ?? []).findIndex((s: AlbumSongRef) => String(s.id) === id);
+      if (idx < (album.songs?.length ?? 0) - 1) {
+        const arr = [...(album.songs ?? [])];
         [arr[idx], arr[idx+1]] = [arr[idx+1], arr[idx]];
         updateOrder(arr);
       }
@@ -167,9 +168,9 @@ export const renderAlbumDetail = (container: HTMLElement, aid_param: string, sho
       const wasPublished = Boolean(album.published);
       const file = (document.getElementById("input-album-cover") as HTMLInputElement).files?.[0];
       
-      const payload: any = { album_type: type, published };
-      
-      const save = async (data: any) => {
+      const payload: Record<string, unknown> = { album_type: type, published };
+
+      const save = async (data: Record<string, unknown>) => {
         await fetchOk(`${API_ALBUMS}/${aid_param}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
@@ -179,7 +180,7 @@ export const renderAlbumDetail = (container: HTMLElement, aid_param: string, sho
         fetchAlbum();
         showToast(t("toastAlbumChangesSaved"), "success");
         if (!wasPublished && published) {
-          showToast("Felicidades! Este album ya esta publicado.", "success", 1800);
+          showToast(t("toastAlbumPublishedCongrats"), "success", 1800);
         }
       };
 
@@ -189,6 +190,32 @@ export const renderAlbumDetail = (container: HTMLElement, aid_param: string, sho
         reader.readAsDataURL(file);
       } else {
         save(payload);
+      }
+    });
+
+    document.getElementById("btn-remove-album-cover")?.addEventListener("click", async () => {
+      if (!album.cover_url) {
+        showToast(t("coverNoPrimary"), "info", 1800);
+        return;
+      }
+      const ok = await confirmAction({
+        title: t("coverRemoveTitle"),
+        message: t("coverRemoveMessage"),
+        confirmText: t("coverRemoveConfirm"),
+        danger: true,
+      });
+      if (!ok) return;
+      try {
+        await fetchOk(`${API_ALBUMS}/${aid_param}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ cover_url: null }),
+          credentials: "same-origin",
+        });
+        showToast(t("coverRemoved"), "success", 1800);
+        fetchAlbum();
+      } catch {
+        showToast(t("coverRemoveFail"), "error", 2400);
       }
     });
   };

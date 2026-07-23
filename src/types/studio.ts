@@ -11,6 +11,9 @@ export type StudioSessionState = {
   /** Set after Tools → transcription saved to song; applied in score view Tab → Bass. */
   pendingTabBassForSongId?: string;
   pendingTabBassText?: string;
+  /** Local tab draft while editing (restored if server tab empty). */
+  tabDraftTrackId?: string;
+  tabDraftText?: string;
 };
 export type ThemePreset = "dark" | "light" | "midnight" | "sunset" | "forest" | "custom";
 export type ThemeCustom = Partial<Record<"bg" | "surface" | "border" | "text" | "muted" | "accent" | "accent_dim" | "wave", string>>;
@@ -24,6 +27,13 @@ export type BrandingSettings = {
   favicon_emoji?: string;
   favicon_image_url?: string;
   instagram_embed_url?: string;
+};
+
+export type BrandingVersionRow = {
+  id: number;
+  label?: string;
+  created_by?: string;
+  created_at: string;
 };
 
 export type ProGrantRow = {
@@ -83,6 +93,8 @@ export type AdvancedSettings = {
     viewer_can_export_licensing?: boolean;
     member_can_create_events?: boolean;
     member_can_edit_setlists?: boolean;
+    member_can_publish_social?: boolean;
+    manager_can_publish_social?: boolean;
   };
   module_visibility?: {
     hide_scores?: boolean;
@@ -92,6 +104,12 @@ export type AdvancedSettings = {
     logo_dark_url?: string;
     og_image_url?: string;
     legal_footer?: string;
+  };
+  errors?: {
+    generic_title?: string;
+    generic_message?: string;
+    api_unavailable_message?: string;
+    retry_cta?: string;
   };
 };
 
@@ -107,6 +125,12 @@ export type RehearsalPrefs = {
   tabSimPresetDrums: "tight" | "room";
   /** Multiplier for note/decay length (gate feel), ~0.5–1.5 */
   tabSimDecayScale: number;
+  /** @deprecated Use scoreOverlayVisible; kept for localStorage migration. */
+  notationViewMode?: "score" | "tab";
+  /** Show OSMD score strip above the tab editor (stacked layout). */
+  scoreOverlayVisible: boolean;
+  /** Show per-measure lyrics strip in the unified notation sheet. */
+  lyricsOverlayVisible: boolean;
 };
 
 export type ArrangementRow = {

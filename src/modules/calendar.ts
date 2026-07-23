@@ -6,12 +6,33 @@ import { API_EVENTS, API_SETLISTS } from "../config";
 import { getLocale, t } from "../i18n";
 import { fetchJson, fetchOk } from "../utils/http";
 import { escapeHtml } from "../utils/sanitize";
+import { confirmAction } from "../utils/ui";
+import { fetchAllTasks, type SongTask } from "./tasks";
+import type { ShowToast } from "../types/api";
+import {
+  bindPlacePicker,
+  fetchPlaces,
+  placeSelectOptionsHtml,
+  syncPlacePicker,
+  type Place,
+} from "./places";
+import {
+  effectiveEndDate,
+  eventVisibleOnCalendarDay,
+  resolveEndDateForSave,
+  scheduleIntervalsOverlap,
+  spansMultipleDays,
+  validateEventSchedule,
+} from "../utils/event-schedule";
 
-export type BandEvent = { 
-  id: number; 
-  title: string; 
-  description?: string; 
-  event_date: string; 
+export type TaskRef = { song_id: number; task_type: string; song_title?: string };
+
+export type BandEvent = {
+  id: number;
+  title: string;
+  description?: string;
+  event_date: string;
+  end_date?: string | null;
   event_type: string;
   location?: string;
   arrival_time?: string;
@@ -23,16 +44,18 @@ export type BandEvent = {
   series_id?: string;
   recurrence_rule?: string;
   recurrence_index?: number;
+  task_refs?: TaskRef[];
 };
 
 const EVENT_TYPE_OPTIONS = [
-  { value: "Rehearsal", label: "Ensayo", apiTitle: "Ensayo", color: "rgba(255,255,255,0.1)", border: "#3498db", defaultStart: "19:00", defaultEnd: "21:00" },
-  { value: "Concert", label: "Concierto", apiTitle: "CONCIERTO", color: "var(--accent)", border: "#ffd700", defaultStart: "20:00", defaultEnd: "22:00" },
-  { value: "Soundcheck", label: "Prueba de sonido", apiTitle: "PRUEBA DE SONIDO", color: "rgba(155,89,182,0.25)", border: "#9b59b6", defaultStart: "17:30", defaultEnd: "19:00" },
-  { value: "StudioRecording", label: "Grabación estudio", apiTitle: "GRABACION ESTUDIO", color: "rgba(46,204,113,0.2)", border: "#2ecc71", defaultStart: "10:00", defaultEnd: "14:00" },
-  { value: "Preproduction", label: "Preproducción", apiTitle: "PREPRODUCCION", color: "rgba(241,196,15,0.2)", border: "#f1c40f", defaultStart: "18:00", defaultEnd: "20:00" },
-  { value: "ContentShoot", label: "Rodaje/Contenido", apiTitle: "RODAJE CONTENIDO", color: "rgba(52,152,219,0.2)", border: "#2980b9", defaultStart: "11:00", defaultEnd: "15:00" },
-  { value: "TechMeeting", label: "Reunión técnica", apiTitle: "REUNION TECNICA", color: "rgba(149,165,166,0.2)", border: "#7f8c8d", defaultStart: "18:30", defaultEnd: "19:30" },
+  { value: "Rehearsal", labelKey: "calEventTypeRehearsal", apiTitleKey: "eventTypeRehearsal", color: "rgba(255,255,255,0.1)", border: "#3498db", defaultStart: "19:00", defaultEnd: "21:00" },
+  { value: "Concert", labelKey: "calEventTypeConcert", apiTitleKey: "eventTypeConcert", color: "var(--accent)", border: "#ffd700", defaultStart: "20:00", defaultEnd: "22:00" },
+  { value: "PhotoSession", labelKey: "calEventTypePhotoSession", apiTitleKey: "eventTypePhotoSession", color: "rgba(230,126,34,0.2)", border: "#e67e22", defaultStart: "10:00", defaultEnd: "13:00" },
+  { value: "Soundcheck", labelKey: "calEventTypeSoundcheck", apiTitleKey: "eventTypeSoundcheck", color: "rgba(155,89,182,0.25)", border: "#9b59b6", defaultStart: "17:30", defaultEnd: "19:00" },
+  { value: "StudioRecording", labelKey: "calEventTypeStudioRecording", apiTitleKey: "eventTypeStudioRecording", color: "rgba(46,204,113,0.2)", border: "#2ecc71", defaultStart: "10:00", defaultEnd: "14:00" },
+  { value: "Preproduction", labelKey: "calEventTypePreproduction", apiTitleKey: "eventTypePreproduction", color: "rgba(241,196,15,0.2)", border: "#f1c40f", defaultStart: "18:00", defaultEnd: "20:00" },
+  { value: "ContentShoot", labelKey: "calEventTypeContentShoot", apiTitleKey: "eventTypeContentShoot", color: "rgba(52,152,219,0.2)", border: "#2980b9", defaultStart: "11:00", defaultEnd: "15:00" },
+  { value: "TechMeeting", labelKey: "calEventTypeTechMeeting", apiTitleKey: "eventTypeTechMeeting", color: "rgba(149,165,166,0.2)", border: "#7f8c8d", defaultStart: "18:30", defaultEnd: "19:30" },
 ] as const;
 
 function getEventTypeMeta(raw: string | undefined) {
@@ -40,6 +63,11 @@ function getEventTypeMeta(raw: string | undefined) {
   return EVENT_TYPE_OPTIONS.find((opt) => opt.value === value)
     || EVENT_TYPE_OPTIONS.find((opt) => opt.value.toLowerCase() === value.toLowerCase())
     || EVENT_TYPE_OPTIONS[0];
+}
+
+function getEventTypeApiTitle(raw: string | undefined): string {
+  const meta = getEventTypeMeta(raw);
+  return t(meta.apiTitleKey);
 }
 
 function shiftIsoDate(baseIso: string, days: number): string {
@@ -99,37 +127,14 @@ function previewRecurrenceDates(baseIso: string, recurrence: RecurrencePayload):
   return out;
 }
 
-function parseTimeToMinutes(value: string | undefined): number | null {
-  const text = String(value || "").trim();
-  if (!text) return null;
-  const m = text.match(/^([01]\d|2[0-3]):([0-5]\d)$/);
-  if (!m) return null;
-  return Number(m[1]) * 60 + Number(m[2]);
-}
-
 function hasScheduleConflict(a: BandEvent, b: BandEvent): boolean {
-  if (a.event_date !== b.event_date) return false;
-  const aStart = parseTimeToMinutes(a.start_time);
-  const aEndRaw = parseTimeToMinutes(a.end_time);
-  const bStart = parseTimeToMinutes(b.start_time);
-  const bEndRaw = parseTimeToMinutes(b.end_time);
-  if (aStart === null || bStart === null) return false;
-  const aEnd = aEndRaw ?? Math.min(24 * 60, aStart + 120);
-  const bEnd = bEndRaw ?? Math.min(24 * 60, bStart + 120);
-  return aStart < bEnd && bStart < aEnd;
+  return scheduleIntervalsOverlap(a, b);
 }
 
-/**
- * Picks Apple Maps or Google Maps based on the user agent (iOS vs others).
- */
-export const getMapsLink = (location: string): string => {
-  const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  const query = encodeURIComponent(location);
-  return isIos ? `http://maps.apple.com/?q=${query}` : `https://www.google.com/maps/search/?api=1&query=${query}`;
-};
+export { getMapsLink } from "../utils/maps-link";
 
 function getIcalSubscribeLink(): { href: string; external: boolean } {
-  const raw = new URL("/api/events/ical", window.location.origin);
+  const raw = new URL("/calendar-feed", window.location.origin);
   const host = raw.hostname.toLowerCase();
   const isLocalHost = host === "localhost" || host === "127.0.0.1" || host === "::1";
   // Calendar providers may flag plain HTTP feeds as insecure.
@@ -144,8 +149,64 @@ function getIcalSubscribeLink(): { href: string; external: boolean } {
 /**
  * Renders the monthly calendar view.
  */
-export const renderCalendar = (container: HTMLElement, showToast: Function) => {
+export const renderCalendar = (container: HTMLElement, showToast: ShowToast) => {
   let currDate = new Date();
+  let cachedAllTasks: SongTask[] | null = null;
+
+  const loadAndRenderTaskCheckboxes = async (checkedRefs: TaskRef[]) => {
+    const listEl = document.getElementById("event-tasks-list");
+    if (!listEl) return;
+    if (!cachedAllTasks) {
+      listEl.innerHTML = `<span>${t("calFormTasksLoading")}</span>`;
+      try {
+        cachedAllTasks = await fetchAllTasks();
+      } catch {
+        listEl.innerHTML = "";
+        return;
+      }
+    }
+    if (!cachedAllTasks.length) {
+      listEl.innerHTML = `<span>${t("calFormTasksEmpty")}</span>`;
+      return;
+    }
+    const checkedSet = new Set(checkedRefs.map((r) => `${r.song_id}:${r.task_type}`));
+    listEl.innerHTML = `<div style="display:flex; flex-direction:column; gap:0.3rem; max-height:160px; overflow-y:auto; padding:0.3rem 0;">
+      ${cachedAllTasks.map((task) => {
+        const key = `${task.songId}:${task.type}`;
+        return `<label style="display:flex; align-items:center; gap:0.5rem; font-size:0.82rem; cursor:pointer;">
+          <input type="checkbox" class="event-task-check" data-song-id="${task.songId}" data-task-type="${escapeHtml(task.type)}" ${checkedSet.has(key) ? "checked" : ""} />
+          <span>${escapeHtml(task.songTitle)}</span>
+          <span style="color:var(--muted);">— ${escapeHtml(task.taskLabel)}</span>
+        </label>`;
+      }).join("")}
+    </div>`;
+  };
+
+  const getCheckedTaskRefs = (): TaskRef[] => {
+    return Array.from(document.querySelectorAll<HTMLInputElement>(".event-task-check:checked")).map((el) => ({
+      song_id: Number(el.dataset.songId),
+      task_type: el.dataset.taskType ?? "",
+    }));
+  };
+
+  const scheduleUndoableDelete = (opts: {
+    pendingMessage: string;
+    onCommit: () => Promise<void>;
+    onUndoMessage?: string;
+    onSuccessMessage?: string;
+  }) => {
+    const timer = window.setTimeout(async () => {
+      await opts.onCommit();
+      if (opts.onSuccessMessage) showToast(opts.onSuccessMessage, "success", 1400);
+    }, 5000);
+    showToast(opts.pendingMessage, "info", 5200, {
+      label: t("undo"),
+      onClick: () => {
+        window.clearTimeout(timer);
+        showToast(opts.onUndoMessage || t("actionCancelled"), "info", 1200);
+      }
+    });
+  };
 
   const drawCalendar = async () => {
     const year = currDate.getFullYear(), month = currDate.getMonth();
@@ -155,6 +216,7 @@ export const renderCalendar = (container: HTMLElement, showToast: Function) => {
     
     let events: BandEvent[] = [];
     let setlists: Array<{ id: number; title: string }> = [];
+    let places: Place[] = [];
     try {
       events = await fetchJson<BandEvent[]>(API_EVENTS, { credentials: "same-origin" });
     } catch {
@@ -164,6 +226,11 @@ export const renderCalendar = (container: HTMLElement, showToast: Function) => {
       setlists = await fetchJson<Array<{ id: number; title: string }>>(API_SETLISTS, { credentials: "same-origin" });
     } catch {
       // keep rendering even if setlists are unavailable
+    }
+    try {
+      places = await fetchPlaces();
+    } catch {
+      // calendar still works with free-text location
     }
     const conflictIds = new Set<number>();
     const byDate = new Map<string, BandEvent[]>();
@@ -196,41 +263,47 @@ export const renderCalendar = (container: HTMLElement, showToast: Function) => {
     });
 
     container.innerHTML = `
+      <div class="calendar-page">
       <div class="calendar-page-header">
         <h1 class="calendar-page-title">${monthTitle}</h1>
         <div class="calendar-toolbar">
           <button class="btn btn-ghost btn-compact" id="cal-today" type="button">${t("calToday")}</button>
-          <a class="btn btn-ghost btn-compact cal-ical-btn" href="${escapeHtml(icalSubscribe.href)}" ${icalSubscribe.external ? 'target="_blank" rel="noopener noreferrer"' : ""} title="${t("calSubscribeIcalTitle")}">
-            <span class="cal-ical-long">${t("calSubscribeIcal")}</span>
-            <span class="cal-ical-short" aria-hidden="true">iCal</span>
-          </a>
           <button class="btn btn-ghost btn-compact" id="cal-prev" type="button" aria-label="${t("calPrevMonth")}">←</button>
           <button class="btn btn-ghost btn-compact" id="cal-next" type="button" aria-label="${t("calNextMonth")}">→</button>
+          <a class="btn btn-ghost btn-compact cal-ical-btn" href="${escapeHtml(icalSubscribe.href)}" ${icalSubscribe.external ? 'target="_blank" rel="noopener noreferrer"' : ""} title="${t("calSubscribeIcalTitle")}">
+            <span class="cal-ical-long">${t("calSubscribeIcal")}</span>
+            <span class="cal-ical-short">${t("calSubscribeIcalShort")}</span>
+          </a>
           <button class="btn btn-primary btn-compact" id="btn-new-event" type="button">${t("calNewEventBtn")}</button>
         </div>
       </div>
       ${conflictIds.size > 0 ? `
-      <div class="panel" style="margin-top:-0.8rem; margin-bottom:1.2rem; font-size:0.78rem; color:var(--muted);">
+      <div class="panel calendar-conflict-hint">
         ${t("calConflictHint")}
       </div>` : ""}
 
-      <div id="new-event-panel" class="panel" style="display:none; margin-bottom:2rem; border-color:var(--accent);">
-        <h2 id="event-form-title">${t("calendarNewEventTitle")}</h2>
+      <div id="new-event-panel" class="panel calendar-event-form-panel" style="display:none;">
+        <h2 id="event-form-title" class="calendar-event-form-panel__title">${t("calendarNewEventTitle")}</h2>
         <input type="hidden" id="event-id-input" value="" />
-        <p id="event-form-error" style="display:none; margin:0 0 0.8rem; font-size:0.78rem; color:#ff9f9f;">${t("eventEditError")}</p>
-        <div style="display:flex; gap:0.5rem; flex-wrap:wrap; margin-bottom:0.8rem;">
-          <button class="btn btn-ghost btn-compact" id="btn-template-rehearsal">${t("calTemplateRehearsal")}</button>
-          <button class="btn btn-ghost btn-compact" id="btn-template-concert">${t("calTemplateConcert")}</button>
+        <p id="event-form-error" class="calendar-event-form-panel__error">${t("eventEditError")}</p>
+        <div class="calendar-form-templates">
+          <button type="button" class="btn btn-ghost btn-compact" id="btn-template-rehearsal">${t("calTemplateRehearsal")}</button>
+          <button type="button" class="btn btn-ghost btn-compact" id="btn-template-concert">${t("calTemplateConcert")}</button>
         </div>
         <div class="calendar-event-form-row">
-          <div class="stack calendar-form-field"><label style="font-size:0.8rem;">${t("calFormTypeLabel")}</label><select id="event-type-select">${EVENT_TYPE_OPTIONS.map((opt) => `<option value="${opt.value}">${escapeHtml(opt.label)}</option>`).join("")}</select></div>
+          <div class="stack calendar-form-field"><label style="font-size:0.8rem;">${t("calFormTypeLabel")}</label><select id="event-type-select">${EVENT_TYPE_OPTIONS.map((opt) => `<option value="${opt.value}">${escapeHtml(t(opt.labelKey))}</option>`).join("")}</select></div>
           <div class="stack calendar-form-field"><label style="font-size:0.8rem;">${t("calFormDateLabel")}</label><input type="date" id="event-date-input" /></div>
-          
+          <div class="stack calendar-form-field"><label style="font-size:0.8rem;">${t("calFormEndDateLabel")}</label><input type="date" id="event-end-date-input" /></div>
           <div id="event-times-cont" class="calendar-event-times">
             <div class="stack calendar-form-field"><label style="font-size:0.8rem;">${t("calFormStartLabel")}</label><input type="time" id="event-start-input" /></div>
             <div class="stack calendar-form-field"><label style="font-size:0.8rem;">${t("calFormEndLabel")}</label><input type="time" id="event-end-input" /></div>
           </div>
-          <div class="stack calendar-form-field calendar-form-field--grow" id="event-loc-cont"><label style="font-size:0.8rem;">${t("calFormPlaceLabel")}</label><input type="text" id="event-location-input" placeholder="${t("calFormLocPlaceholder")}" /></div>
+          <div class="stack calendar-form-field calendar-form-field--grow" id="event-loc-cont">
+            <label style="font-size:0.8rem;">${t("calFormPlaceLabel")}</label>
+            <select id="event-place-select">${placeSelectOptionsHtml(places)}</select>
+            <input type="text" id="event-location-input" placeholder="${t("calFormLocPlaceholder")}" />
+            <a href="/?view=places" style="font-size:0.75rem; color:var(--muted); align-self:flex-start;">${t("placesManageLink")}</a>
+          </div>
           <div class="stack calendar-form-field calendar-form-field--grow">
             <label style="font-size:0.8rem;">${t("calFormSetlistLabel")}</label>
             <select id="event-setlist-input">
@@ -240,42 +313,52 @@ export const renderCalendar = (container: HTMLElement, showToast: Function) => {
           </div>
           <div class="calendar-event-form-actions">
             <button class="btn btn-ghost" id="btn-cancel-event" type="button">${t("calFormCancel")}</button>
-            <button class="btn btn-ghost" id="btn-save-series-event" type="button" style="display:none;">Guardar serie</button>
-            <button class="btn btn-ghost" id="btn-save-series-forward-event" type="button" style="display:none;">Guardar desde aquí</button>
-            <button class="btn btn-ghost" id="btn-del-series-event" type="button" style="display:none;">Borrar serie</button>
+            <button class="btn btn-ghost" id="btn-del-event" type="button" style="display:none; color:red;">${t("calFormDelete")}</button>
+            <button class="btn btn-ghost" id="btn-save-series-event" type="button" style="display:none;">${t("calendarSaveSeries")}</button>
+            <button class="btn btn-ghost" id="btn-save-series-forward-event" type="button" style="display:none;">${t("calendarSaveSeriesFromHere")}</button>
+            <button class="btn btn-ghost" id="btn-del-series-event" type="button" style="display:none;">${t("calendarDeleteSeries")}</button>
             <button class="btn btn-primary" id="btn-save-event" type="button">${t("calFormSave")}</button>
           </div>
         </div>
-        <div class="stack" style="gap:0.4rem; margin-top:0.8rem;">
-          <label style="font-size:0.8rem;">${t("calFormTechNotesLabel")}</label>
-          <textarea id="event-tech-notes-input" style="width:100%; min-height:90px;" placeholder="${t("calFormTechPlaceholder")}"></textarea>
+        <div class="stack calendar-form-section">
+          <label class="calendar-form-label">${t("calFormTechNotesLabel")}</label>
+          <textarea id="event-tech-notes-input" class="calendar-form-textarea" placeholder="${t("calFormTechPlaceholder")}"></textarea>
         </div>
-        <div class="stack" style="gap:0.4rem; margin-top:0.8rem;">
-          <label style="font-size:0.8rem;">Recurrencia avanzada</label>
-          <div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:end;">
-            <select id="event-recur-freq" style="min-width:160px;">
-              <option value="none">Sin recurrencia</option>
-              <option value="daily">Diaria</option>
-              <option value="weekly">Semanal</option>
-              <option value="monthly">Mensual</option>
+        <div class="stack calendar-form-section">
+          <label class="calendar-form-label">${t("calFormTasksLabel")}</label>
+          <div id="event-tasks-list" class="calendar-form-tasks">${t("calFormTasksLoading")}</div>
+        </div>
+        <div class="stack calendar-form-section">
+          <label class="calendar-form-label">${t("calendarRecurrenceAdvanced")}</label>
+          <div class="calendar-recurrence-row">
+            <select id="event-recur-freq" class="calendar-recurrence-field">
+              <option value="none">${t("calendarRecurrenceNone")}</option>
+              <option value="daily">${t("calendarRecurrenceDaily")}</option>
+              <option value="weekly">${t("calendarRecurrenceWeekly")}</option>
+              <option value="monthly">${t("calendarRecurrenceMonthly")}</option>
             </select>
-            <input id="event-recur-interval" type="number" min="1" max="60" value="1" style="width:84px;" title="Cada N unidades" />
-            <select id="event-recur-end-mode" style="min-width:170px;">
-              <option value="count">Terminar por repeticiones</option>
-              <option value="until">Terminar por fecha</option>
+            <input id="event-recur-interval" class="calendar-recurrence-field calendar-recurrence-field--narrow" type="number" min="1" max="60" value="1" title="${t("calendarRecurrenceEveryN")}" />
+            <select id="event-recur-end-mode" class="calendar-recurrence-field">
+              <option value="count">${t("calendarRecurrenceEndByCount")}</option>
+              <option value="until">${t("calendarRecurrenceEndByDate")}</option>
             </select>
-            <input id="event-recur-count" type="number" min="1" max="366" value="1" style="width:95px;" title="N repeticiones totales" />
-            <input id="event-recur-until" type="date" style="display:none;" />
+            <input id="event-recur-count" class="calendar-recurrence-field calendar-recurrence-field--narrow" type="number" min="1" max="366" value="1" title="${t("calendarRecurrenceTotalCount")}" />
+            <input id="event-recur-until" class="calendar-recurrence-field" type="date" style="display:none;" />
           </div>
-          <div id="event-recur-weekdays" style="display:none; gap:0.35rem; flex-wrap:wrap;">
-            ${[
-              ["1", "L"], ["2", "M"], ["3", "X"], ["4", "J"], ["5", "V"], ["6", "S"], ["7", "D"],
-            ].map(([v, l]) => `<label class="btn btn-ghost btn-compact" style="display:inline-flex; align-items:center; gap:0.3rem;"><input type="checkbox" class="event-recur-wd" value="${v}" />${l}</label>`).join("")}
+          <div id="event-recur-weekdays" class="calendar-recur-weekdays" style="display:none;">
+            ${Array.from({ length: 7 }, (_, idx) => {
+              const weekday = idx + 1;
+              const d = new Date(mondayRef);
+              d.setDate(mondayRef.getDate() + idx);
+              const label = new Intl.DateTimeFormat(localeTag, { weekday: "narrow" }).format(d).toUpperCase();
+              return `<label class="btn btn-ghost btn-compact" style="display:inline-flex; align-items:center; gap:0.3rem;"><input type="checkbox" class="event-recur-wd" value="${weekday}" />${escapeHtml(label)}</label>`;
+            }).join("")}
           </div>
-          <small id="event-recur-preview" style="color:var(--muted);"></small>
+          <small id="event-recur-preview" class="calendar-recur-preview"></small>
         </div>
       </div>
 
+      <p class="calendar-scroll-hint" aria-hidden="true">${t("calMobileScrollHint")}</p>
       <div class="calendar-month-scroll">
         <div class="calendar-month-grid">
         ${weekdayHeaders.map((d) => `<div class="calendar-weekday"><span class="calendar-weekday-long">${d.long}</span><span class="calendar-weekday-short" aria-hidden="true">${d.short}</span></div>`).join("")}
@@ -284,33 +367,46 @@ export const renderCalendar = (container: HTMLElement, showToast: Function) => {
           const day = i + 1;
           const ds = `${year}-${(month+1).toString().padStart(2,'0')}-${day.toString().padStart(2,'0')}`;
           const devents = events
-            .filter(e => e.event_date === ds)
+            .filter((e) => eventVisibleOnCalendarDay(e, ds))
             .sort((a, b) => String(a.start_time || "99:99").localeCompare(String(b.start_time || "99:99")));
-          const visibleEvents = devents.slice(0, 4);
+          const maxVisible = window.matchMedia("(max-width: 480px)").matches ? 2 : 4;
+          const visibleEvents = devents.slice(0, maxVisible);
           const hiddenCount = devents.length - visibleEvents.length;
           const isToday = ds === new Date().toISOString().split('T')[0];
           const dayBg = isToday ? "rgba(212, 114, 168, 0.1)" : (devents.length ? "rgba(255,255,255,0.02)" : "transparent");
           return `<div class="calendar-day${isToday ? " calendar-day--today" : ""}" style="background:${dayBg};">
             <div class="calendar-day-num">${day}</div>
-            <div class="calendar-day-events">${visibleEvents.map(e => `
+            <div class="calendar-day-events">${visibleEvents.map(e => {
+              const onEndDayOnly = e.event_date !== ds && effectiveEndDate(e) === ds;
+              const timeLabel = onEndDayOnly
+                ? (e.end_time ? `→ ${escapeHtml(e.end_time)}` : t("calEventEndsThisDay"))
+                : (e.start_time ? escapeHtml(e.start_time) : "");
+              const overnight = spansMultipleDays(e) && e.event_date === ds;
+              return `
               <div class="event-item calendar-event-item" data-id="${e.id}" style="background:${getEventTypeMeta(e.event_type).color}; border-left:3px solid ${getEventTypeMeta(e.event_type).border};">
                 <div class="calendar-event-item-main">
                   <strong class="calendar-event-title">${escapeHtml(e.title)}</strong>
                   <span class="calendar-event-meta">
                     ${conflictIds.has(e.id) ? `<span class="calendar-event-warn" title="${escapeHtml(t("calConflictTooltip"))}">⚠️</span>` : ""}
-                    ${e.start_time ? `<span class="calendar-event-time">${escapeHtml(e.start_time)}</span>` : ""}
-                    ${e.series_id ? `<span class="calendar-event-series" title="Evento de serie">↻</span>` : ""}
+                    ${timeLabel ? `<span class="calendar-event-time">${timeLabel}</span>` : ""}
+                    ${overnight ? `<span class="calendar-event-overnight" title="${escapeHtml(t("calEventOvernightHint"))}">+1</span>` : ""}
+                    ${e.series_id ? `<span class="calendar-event-series" title="${escapeHtml(t("calendarSeriesEventTitle"))}">↻</span>` : ""}
                   </span>
                 </div>
                 ${e.location ? `<span class="calendar-event-loc">📍 ${escapeHtml(e.location.split(",")[0])}</span>` : ""}
-              </div>`).join("")}
-              ${hiddenCount > 0 ? `<button type="button" class="calendar-day-more" data-date="${ds}">+${hiddenCount} más</button>` : ""}
+              </div>`;
+            }).join("")}
+              ${hiddenCount > 0 ? `<button type="button" class="calendar-day-more" data-date="${ds}">+${hiddenCount} ${t("calendarMoreEvents")}</button>` : ""}
             </div>
           </div>`;
         }).join("")}
         </div>
       </div>
+      </div>
     `;
+
+    const formErrorEl = document.getElementById("event-form-error");
+    if (formErrorEl) formErrorEl.style.display = "none";
 
     // Calendar controls
     document.getElementById("cal-today")?.addEventListener("click", () => { currDate = new Date(); drawCalendar(); });
@@ -318,10 +414,18 @@ export const renderCalendar = (container: HTMLElement, showToast: Function) => {
     document.getElementById("cal-next")?.addEventListener("click", () => { currDate.setMonth(month + 1); drawCalendar(); });
     
     const f = document.getElementById("new-event-panel")!, ts = document.getElementById("event-type-select") as HTMLSelectElement, lc = document.getElementById("event-loc-cont")!, tc = document.getElementById("event-times-cont")!;
+    const placeSelect = document.getElementById("event-place-select") as HTMLSelectElement | null;
+    const locInput = document.getElementById("event-location-input") as HTMLInputElement | null;
+    const applyPlaceToForm = (location?: string) => {
+      if (placeSelect && locInput) syncPlacePicker(placeSelect, locInput, places, location);
+    };
+    if (placeSelect && locInput) bindPlacePicker(placeSelect, locInput, places);
     const err = document.getElementById("event-form-error") as HTMLElement | null;
     const saveSeriesBtn = document.getElementById("btn-save-series-event") as HTMLButtonElement | null;
     const saveSeriesForwardBtn = document.getElementById("btn-save-series-forward-event") as HTMLButtonElement | null;
     const delSeriesBtn = document.getElementById("btn-del-series-event") as HTMLButtonElement | null;
+    const delBtn = document.getElementById("btn-del-event") as HTMLButtonElement | null;
+
     const selectedEventInputId = "event-current-id-input";
     if (!document.getElementById(selectedEventInputId)) {
       const hidden = document.createElement("input");
@@ -368,7 +472,7 @@ export const renderCalendar = (container: HTMLElement, showToast: Function) => {
         if (wds.length) rec.weekdays = wds;
       }
       const dates = previewRecurrenceDates(date, rec);
-      previewEl.textContent = `Generará ${dates.length} evento(s).`;
+      previewEl.textContent = t("calendarRecurrencePreviewCount", { count: dates.length });
     };
     const applyEventTemplate = (template: "rehearsal" | "concert") => {
       const startInput = document.getElementById("event-start-input") as HTMLInputElement | null;
@@ -379,13 +483,13 @@ export const renderCalendar = (container: HTMLElement, showToast: Function) => {
         ts.value = "Concert";
         if (startInput) startInput.value = "20:00";
         if (endInput) endInput.value = "22:00";
-        if (locInput && !locInput.value.trim()) locInput.value = t("calDefaultVenueTbd");
+        if (locInput && !locInput.value.trim()) applyPlaceToForm(t("calDefaultVenueTbd"));
         if (notesInput && !notesInput.value.trim()) notesInput.value = t("calDefaultNotesConcert");
       } else {
         ts.value = "Rehearsal";
         if (startInput) startInput.value = "19:00";
         if (endInput) endInput.value = "21:00";
-        if (locInput && !locInput.value.trim()) locInput.value = t("calDefaultRehearsalVenue");
+        if (locInput && !locInput.value.trim()) applyPlaceToForm(t("calDefaultRehearsalVenue"));
         if (notesInput && !notesInput.value.trim()) notesInput.value = t("calDefaultNotesRehearsal");
       }
       lc.style.display = "block";
@@ -394,10 +498,14 @@ export const renderCalendar = (container: HTMLElement, showToast: Function) => {
     document.getElementById("btn-new-event")?.addEventListener("click", () => {
       document.getElementById("event-form-title")!.textContent = t("calendarNewEventTitle");
       (document.getElementById("event-id-input") as any).value = "";
-      (document.getElementById("event-date-input") as any).value = new Date().toISOString().slice(0, 10);
+      const today = new Date().toISOString().slice(0, 10);
+      const startDateInput = document.getElementById("event-date-input") as HTMLInputElement;
+      startDateInput.value = today;
+      startDateInput.dataset.prevStart = today;
+      (document.getElementById("event-end-date-input") as HTMLInputElement).value = today;
       (document.getElementById("event-start-input") as any).value = "";
       (document.getElementById("event-end-input") as any).value = "";
-      (document.getElementById("event-location-input") as any).value = "";
+      applyPlaceToForm("");
       (document.getElementById("event-setlist-input") as any).value = "";
       (document.getElementById("event-tech-notes-input") as any).value = "";
       selectedSeriesInput.value = "";
@@ -405,6 +513,7 @@ export const renderCalendar = (container: HTMLElement, showToast: Function) => {
       if (saveSeriesBtn) saveSeriesBtn.style.display = "none";
       if (saveSeriesForwardBtn) saveSeriesForwardBtn.style.display = "none";
       if (delSeriesBtn) delSeriesBtn.style.display = "none";
+      if (delBtn) delBtn.style.display = "none";
       if (freqInput) freqInput.value = "none";
       if (intervalInput) intervalInput.value = "1";
       if (endModeInput) endModeInput.value = "count";
@@ -417,6 +526,7 @@ export const renderCalendar = (container: HTMLElement, showToast: Function) => {
       tc.style.display = "flex";
       if (err) err.style.display = "none";
       f.style.display = "block";
+      loadAndRenderTaskCheckboxes([]);
     });
     document.getElementById("btn-template-rehearsal")?.addEventListener("click", () => applyEventTemplate("rehearsal"));
     document.getElementById("btn-template-concert")?.addEventListener("click", () => applyEventTemplate("concert"));
@@ -438,18 +548,35 @@ export const renderCalendar = (container: HTMLElement, showToast: Function) => {
       node?.addEventListener("input", updateRecurPreview);
     });
     weekdayChecks.forEach((c) => c.addEventListener("change", updateRecurPreview));
-    (document.getElementById("event-date-input") as HTMLInputElement | null)?.addEventListener("change", updateRecurPreview);
+    const syncEndDateWithStart = () => {
+      const startInput = document.getElementById("event-date-input") as HTMLInputElement | null;
+      const endDateInput = document.getElementById("event-end-date-input") as HTMLInputElement | null;
+      if (!startInput || !endDateInput) return;
+      const start = String(startInput.value || "").trim();
+      const prev = String(startInput.dataset.prevStart || "").trim();
+      const end = String(endDateInput.value || "").trim();
+      if (start && (!end || (prev && end === prev))) endDateInput.value = start;
+      if (start) startInput.dataset.prevStart = start;
+    };
+    (document.getElementById("event-date-input") as HTMLInputElement | null)?.addEventListener("change", () => {
+      syncEndDateWithStart();
+      updateRecurPreview();
+    });
 
     document.querySelectorAll(".event-item").forEach(el => el.addEventListener("click", () => {
       const id = Number.parseInt(el.getAttribute("data-id") || "", 10);
       const ev = events.find((item) => item.id === id);
       if (!ev) return;
-      document.getElementById("event-form-title")!.textContent = "Editar evento";
+      document.getElementById("event-form-title")!.textContent = t("calendarEditEventTitle");
       (document.getElementById("event-id-input") as HTMLInputElement).value = String(ev.id);
       selectedEventInput.value = String(ev.id);
       selectedSeriesInput.value = String(ev.series_id || "");
-      (document.getElementById("event-date-input") as HTMLInputElement).value = ev.event_date || "";
-      (document.getElementById("event-location-input") as HTMLInputElement).value = String(ev.location || "");
+      const startInput = document.getElementById("event-date-input") as HTMLInputElement;
+      const endDateInput = document.getElementById("event-end-date-input") as HTMLInputElement;
+      startInput.value = ev.event_date || "";
+      startInput.dataset.prevStart = startInput.value;
+      endDateInput.value = effectiveEndDate(ev);
+      applyPlaceToForm(String(ev.location || ""));
       (document.getElementById("event-start-input") as HTMLInputElement).value = String(ev.start_time || "");
       (document.getElementById("event-end-input") as HTMLInputElement).value = String(ev.end_time || "");
       (document.getElementById("event-setlist-input") as HTMLSelectElement).value = ev.setlist_id ? String(ev.setlist_id) : "";
@@ -458,10 +585,12 @@ export const renderCalendar = (container: HTMLElement, showToast: Function) => {
       if (saveSeriesBtn) saveSeriesBtn.style.display = ev.series_id ? "inline-flex" : "none";
       if (saveSeriesForwardBtn) saveSeriesForwardBtn.style.display = ev.series_id ? "inline-flex" : "none";
       if (delSeriesBtn) delSeriesBtn.style.display = ev.series_id ? "inline-flex" : "none";
+      if (delBtn) delBtn.style.display = "inline-flex";
       if (freqInput) freqInput.value = "none";
       updateRecurPreview();
       if (err) err.style.display = "none";
       f.style.display = "block";
+      loadAndRenderTaskCheckboxes(ev.task_refs ?? []);
     }));
 
     document.querySelectorAll(".calendar-day-more").forEach((el) =>
@@ -469,17 +598,21 @@ export const renderCalendar = (container: HTMLElement, showToast: Function) => {
         const ds = el.getAttribute("data-date");
         if (!ds) return;
         const list = events
-          .filter((e) => e.event_date === ds)
+          .filter((e) => eventVisibleOnCalendarDay(e, ds))
           .sort((a, b) => String(a.start_time || "99:99").localeCompare(String(b.start_time || "99:99")))
-          .map((e) => `${e.start_time ? `${e.start_time} · ` : ""}${e.title}${e.series_id ? " ↻" : ""}`)
+          .map((e) => {
+            const range = spansMultipleDays(e) ? `${e.event_date}→${effectiveEndDate(e)} ` : "";
+            return `${range}${e.start_time ? `${e.start_time} · ` : ""}${e.title}${e.series_id ? " ↻" : ""}`;
+          })
           .join("\n");
-        showToast(list || "Sin eventos", "info", 3500);
+        showToast(list || t("calendarNoEvents"), "info", 3500);
       }),
     );
 
     document.getElementById("btn-save-event")?.addEventListener("click", async () => {
       const id = (document.getElementById("event-id-input") as any).value;
       const type = ts.value, date = (document.getElementById("event-date-input") as any).value, loc = (document.getElementById("event-location-input") as any).value;
+      const endDateRaw = (document.getElementById("event-end-date-input") as HTMLInputElement).value;
       const start = (document.getElementById("event-start-input") as any).value;
       const end = (document.getElementById("event-end-input") as any).value;
       const setlistIdRaw = (document.getElementById("event-setlist-input") as any).value;
@@ -495,25 +628,32 @@ export const renderCalendar = (container: HTMLElement, showToast: Function) => {
         if (err) err.style.display = "block";
         return;
       }
-      const startMin = parseTimeToMinutes(start);
-      const endMin = parseTimeToMinutes(end);
-      if (String(type || "").toLowerCase().includes("concert") && startMin !== null && endMin !== null && startMin > endMin) {
+      const scheduleCheck = validateEventSchedule(date, endDateRaw || date, start, end);
+      if (scheduleCheck === "dateOrder") {
+        if (err) err.style.display = "block";
+        showToast(t("toastEventDateOrder"), "error", 1800);
+        return;
+      }
+      if (scheduleCheck === "timeOrder") {
         if (err) err.style.display = "block";
         showToast(t("toastEventTimeOrder"), "error", 1800);
         return;
       }
+      const resolvedEndDate = resolveEndDateForSave(date, endDateRaw, start, end);
       if (err) err.style.display = "none";
       if(date){
-        const typeMeta = getEventTypeMeta(type);
+        const task_refs = getCheckedTaskRefs();
         const payload = {
-          title: typeMeta.apiTitle,
+          title: getEventTypeApiTitle(type),
           event_date: date,
+          end_date: resolvedEndDate !== date ? resolvedEndDate : null,
           event_type: type,
           location: String(loc || "").trim(),
           start_time: start,
           end_time: end || "",
           setlist_id: setlistIdRaw ? Number(setlistIdRaw) : null,
-          tech_notes: String(techNotes || "").trim() || null
+          tech_notes: String(techNotes || "").trim() || null,
+          task_refs,
         };
         const recurrence =
           !id && recurFreq !== "none"
@@ -546,6 +686,28 @@ export const renderCalendar = (container: HTMLElement, showToast: Function) => {
       }
     });
 
+    delBtn?.addEventListener("click", async () => {
+      const id = (document.getElementById("event-id-input") as any).value;
+      if (!id) return;
+      const ok = await confirmAction({
+        title: t("calDeleteEventTitle"),
+        message: t("calDeleteEventMessage"),
+        confirmText: t("membersDeleteBtn"),
+        danger: true
+      });
+      if (!ok) return;
+      f.style.display = "none";
+      scheduleUndoableDelete({
+        pendingMessage: t("calEventPendingDelete"),
+        onCommit: async () => {
+          await fetchOk(`${API_EVENTS}/${id}`, { method: "DELETE", credentials: "same-origin" });
+          drawCalendar();
+        },
+        onUndoMessage: t("calEventDeleteCancelled"),
+        onSuccessMessage: t("calEventDeleted")
+      });
+    });
+
     saveSeriesBtn?.addEventListener("click", async () => {
       const seriesId = selectedSeriesInput.value.trim();
       if (!seriesId) return;
@@ -556,7 +718,7 @@ export const renderCalendar = (container: HTMLElement, showToast: Function) => {
       const setlistIdRaw = (document.getElementById("event-setlist-input") as HTMLSelectElement).value;
       const techNotes = (document.getElementById("event-tech-notes-input") as HTMLTextAreaElement).value;
       const payload = {
-        title: getEventTypeMeta(type).apiTitle,
+        title: getEventTypeApiTitle(type),
         event_type: type,
         location: String(loc || "").trim(),
         start_time: start,
@@ -570,7 +732,7 @@ export const renderCalendar = (container: HTMLElement, showToast: Function) => {
         body: JSON.stringify({ changes: payload }),
         credentials: "same-origin"
       });
-      showToast("Serie actualizada", "success", 1400);
+      showToast(t("toastSeriesUpdated"), "success", 1400);
       drawCalendar();
       f.style.display = "none";
     });
@@ -586,7 +748,7 @@ export const renderCalendar = (container: HTMLElement, showToast: Function) => {
       const setlistIdRaw = (document.getElementById("event-setlist-input") as HTMLSelectElement).value;
       const techNotes = (document.getElementById("event-tech-notes-input") as HTMLTextAreaElement).value;
       const payload = {
-        title: getEventTypeMeta(type).apiTitle,
+        title: getEventTypeApiTitle(type),
         event_type: type,
         location: String(loc || "").trim(),
         start_time: start,
@@ -600,7 +762,7 @@ export const renderCalendar = (container: HTMLElement, showToast: Function) => {
         body: JSON.stringify({ changes: payload, start_event_id: currentEventId }),
         credentials: "same-origin"
       });
-      showToast("Serie actualizada desde este evento", "success", 1500);
+      showToast(t("toastSeriesUpdatedFromEvent"), "success", 1500);
       drawCalendar();
       f.style.display = "none";
     });
@@ -609,7 +771,7 @@ export const renderCalendar = (container: HTMLElement, showToast: Function) => {
       const seriesId = selectedSeriesInput.value.trim();
       if (!seriesId) return;
       await fetchOk(`${API_EVENTS}/series/${encodeURIComponent(seriesId)}`, { method: "DELETE", credentials: "same-origin" });
-      showToast("Serie eliminada", "success", 1400);
+      showToast(t("toastSeriesDeleted"), "success", 1400);
       drawCalendar();
       f.style.display = "none";
     });

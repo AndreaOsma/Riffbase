@@ -8,9 +8,11 @@ import { showToast } from "../utils/toast";
 import { escapeHtml } from "../utils/sanitize";
 import { bindListShortcuts } from "../utils/ui";
 import { listResultsCount, t } from "../i18n";
+import type { AlbumRow } from "../types/api";
+import { renderAlbumCoverThumb } from "../utils/album-cover";
 
 export function mountAlbumsListView(cont: HTMLElement, remountApp: () => void): void {
-  void fetchJson<any[]>(API_ALBUMS, { credentials: "same-origin" }).then((albums) => {
+  void fetchJson<AlbumRow[]>(API_ALBUMS, { credentials: "same-origin" }).then((albums) => {
   cont.innerHTML = `
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem;">
       <h1>${t("menuAlbums")}</h1>
@@ -20,7 +22,7 @@ export function mountAlbumsListView(cont: HTMLElement, remountApp: () => void): 
       <input id="albums-search" type="search" placeholder="${t("albumsSearchPh")}" />
       <span id="albums-count" class="list-count"></span>
     </div>
-    <div id="albums-list" style="display:grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap:1.5rem;"></div>
+    <div id="albums-list" class="responsive-grid-3" style="gap:1.5rem;"></div>
   `;
   bindListShortcuts({ searchInputId: "albums-search", createButtonId: "btn-new-album" });
   const albumsList = document.getElementById("albums-list");
@@ -29,7 +31,7 @@ export function mountAlbumsListView(cont: HTMLElement, remountApp: () => void): 
   const renderAlbums = () => {
     if (!albumsList) return;
     const query = (searchInput?.value || "").trim().toLowerCase();
-    const filtered = (albums || []).filter((a: any) => String(a.title || "").toLowerCase().includes(query));
+    const filtered = (albums || []).filter((a: AlbumRow) => String(a.title || "").toLowerCase().includes(query));
     if (albumsCount) albumsCount.textContent = listResultsCount(filtered.length);
     if (!(albums || []).length) {
       albumsList.innerHTML = `<div class="empty-state"><strong>${t("albumsEmptyTitle")}</strong>${t("albumsEmptyBody")}</div>`;
@@ -39,7 +41,12 @@ export function mountAlbumsListView(cont: HTMLElement, remountApp: () => void): 
       albumsList.innerHTML = `<div class="empty-state"><strong>${t("albumsNoMatchTitle")}</strong>${t("albumsNoMatchBody")}</div>`;
       return;
     }
-    albumsList.innerHTML = filtered.map((a: any) => `<a href="/?view=album&album=${a.id}" class="panel" style="text-decoration:none; display:flex; flex-direction:column; gap:0.5rem; text-align:center;"><img src="${escapeHtml(a.cover_url || "")}" style="width:100%; aspect-ratio:1; object-fit:cover; border-radius:8px; background:rgba(255,255,255,0.05);" /><strong style="color:white;">${escapeHtml(a.title)}</strong></a>`).join("");
+    albumsList.innerHTML = filtered
+      .map(
+        (a: AlbumRow) =>
+          `<a href="/?view=album&album=${a.id}" class="panel" style="text-decoration:none; display:flex; flex-direction:column; gap:0.5rem; text-align:center;">${renderAlbumCoverThumb(a.cover_url, "list")}<strong class="list-link-card__title">${escapeHtml(a.title)}</strong></a>`,
+      )
+      .join("");
   };
   renderAlbums();
   searchInput?.addEventListener("input", renderAlbums);

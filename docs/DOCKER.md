@@ -1,70 +1,64 @@
-# Docker (Self-hosted)
+# Docker (self-hosted)
 
-The [`deploy/docker-compose.yml`](../deploy/docker-compose.yml) stack includes:
+One image runs the Vite SPA and the Flask API (Gunicorn) on port **8080**.
+SQLite lives in the named volume `riffbase_data` at `/data/riffbase.db`.
 
-1. **web**: Vite production build behind nginx; serves the SPA and proxies `/api/`.
-2. **api**: Studio Flask API (internal port `8080`).
-3. **studio_sqlite**: named volume mounted at `/data` (`studio.db`).
+## Quick run
 
-## Quick start
-
-From `apps/music-studio/deploy/`:
+From `deploy/`:
 
 ```bash
 cp .env.example .env
+# Edit .env if you want a custom port, band name, or Vite branding.
+
 docker compose up -d --build
 ```
 
-Open:
+Then open `http://127.0.0.1:8080/` (or the host port set in `RIFFBASE_HTTP_PORT`).
 
-- `http://127.0.0.1:${STUDIO_HTTP_PORT:-8080}/`
-
-## Environment variables
-
-Main variables in `.env`:
-
-- `STUDIO_HTTP_PORT`
-- `STUDIO_BAND_NAME`
-- `LOG_LEVEL`
-- `STUDIO_DB_PATH` (optional, defaults to `/data/studio.db` in container)
-- frontend build vars `VITE_*`
-
-Optional Cloudflare Access API integration:
-
-- `CF_ACCESS_ACCOUNT_ID`
-- `CF_ACCESS_API_TOKEN`
-- `CF_ACCESS_USERS_URL`
-- `CF_ACCESS_STUDIO_DOMAIN`
-- `CF_ACCESS_MANAGED_POLICY_NAME`
-- `CF_ACCESS_HEALTH_PROBE`
-
-## Common operations
+Health:
 
 ```bash
-# logs
-docker compose logs -f
-
-# restart API
-docker compose restart api
-
-# rebuild API
-docker compose up -d --build api
-
-# stop stack
-docker compose down
+curl -fsS http://127.0.0.1:8080/api/health
+curl -fsS http://127.0.0.1:8080/health
 ```
 
-## Health checks
+## Image (single Dockerfile)
 
-- Through nginx: `curl -fsS http://127.0.0.1:${STUDIO_HTTP_PORT:-8080}/health`
-- API endpoint: `GET /api/health`
+From the repository root, the default target is **all-in-one**:
+
+```bash
+docker build -t riffbase:local .
+docker run --rm -p 8080:8080 -v riffbase_data:/data riffbase:local
+```
+
+Optional split targets (API-only, or static SPA behind your own reverse proxy):
+
+```bash
+docker build --target api -t riffbase-api:local .
+docker build --target web -t riffbase-web:local .
+# External reverse proxy for /api: default NGINX_CONF is deploy/nginx-static.conf
+# Same-origin proxy to a sibling api service: --build-arg NGINX_CONF=deploy/nginx-app.conf
+```
+
+## Changing branding after the first build
+
+`VITE_*` values are **baked in at image build time**. After editing `.env`, run:
+
+```bash
+docker compose build --no-cache && docker compose up -d
+```
+
+The API reads `RIFFBASE_BAND_NAME` and related variables at **runtime**; restart after changing them:
+
+```bash
+docker compose up -d
+```
 
 ## Data backup
 
-Copy SQLite database from container:
-
 ```bash
-docker compose cp api:/data/studio.db ./studio-backup.db
+docker compose cp riffbase:/data/riffbase.db ./riffbase-backup.db
 ```
 
-Restore by stopping the stack, replacing the DB file in the volume, and starting again.
+Restore by stopping the stack, placing the file back into the volume (or replacing via `cp` into a stopped container), then starting again.

@@ -13,7 +13,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 class StudioApiSmokeTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
-        os.environ["STUDIO_DB_PATH"] = str(Path(self.tmp.name) / "studio.db")
+        os.environ["RIFFBASE_DB_PATH"] = str(Path(self.tmp.name) / "riffbase.db")
         if str(BACKEND_DIR) not in sys.path:
             sys.path.insert(0, str(BACKEND_DIR))
         sys.modules.pop("app", None)
@@ -120,6 +120,44 @@ class StudioApiSmokeTests(unittest.TestCase):
 
         session_delete = self.client.delete(f"/api/sessions/{sid}")
         self.assertEqual(session_delete.status_code, 200)
+
+
+class SpaStaticServingTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        static = Path(self.tmp.name) / "static"
+        static.mkdir()
+        (static / "index.html").write_text("<!doctype html><title>riffbase</title>", encoding="utf-8")
+        (static / "asset.txt").write_text("ok", encoding="utf-8")
+        os.environ["RIFFBASE_DB_PATH"] = str(Path(self.tmp.name) / "riffbase.db")
+        os.environ["RIFFBASE_STATIC_DIR"] = str(static)
+        if str(BACKEND_DIR) not in sys.path:
+            sys.path.insert(0, str(BACKEND_DIR))
+        for name in ("app", "modules.spa", "modules.constants", "modules.hooks", "routes.registry"):
+            sys.modules.pop(name, None)
+        self.mod = importlib.import_module("app")
+        self.client = self.mod.app.test_client()
+
+    def tearDown(self) -> None:
+        os.environ.pop("RIFFBASE_STATIC_DIR", None)
+        self.tmp.cleanup()
+
+    def test_serves_index_and_assets(self) -> None:
+        index = self.client.get("/")
+        self.assertEqual(index.status_code, 200)
+        self.assertIn(b"riffbase", index.data)
+
+        asset = self.client.get("/asset.txt")
+        self.assertEqual(asset.status_code, 200)
+        self.assertEqual(asset.data, b"ok")
+
+        spa = self.client.get("/songs/1")
+        self.assertEqual(spa.status_code, 200)
+        self.assertIn(b"riffbase", spa.data)
+
+        health = self.client.get("/api/health")
+        self.assertEqual(health.status_code, 200)
+        self.assertTrue(health.get_json()["ok"])
 
 
 if __name__ == "__main__":

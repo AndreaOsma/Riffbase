@@ -7,8 +7,9 @@
 
 import { midiToPitchXml, pitchToMidi } from "./pitch";
 import { directChildElements, directChildText, escapeXml, parseMusicXml } from "./xml-utils";
+import { t } from "../i18n";
 
-export type TabInstrument = "guitar" | "bass" | "drums" | "keyboard";
+export type TabInstrument = "guitar" | "bass" | "drums" | "keyboard" | "harmonica" | "vocal";
 
 export type TabLane = {
   name: string;
@@ -24,6 +25,49 @@ const BASS_LANE_ORDER = ["G", "D", "A", "E"] as const;
 
 /** Same order as `tabOrderForInstrument("drums")` in tab-matrix + instrument-sim. */
 const DRUM_TAB_ORDER = ["HH", "SD", "BD", "LT", "HT", "FT", "CR", "RD"] as const;
+
+const HARMONICA_MAP: Record<string, number> = {
+  "+1": 0, "-1": 2, "+2": 4, "-2": 7, "+3": 7, "-3": 11, "+4": 12, "-4": 14, "+5": 16, "-5": 17, "+6": 19, "-6": 21, "-7": 23, "+7": 24, "-8": 26, "+8": 28, "-9": 29, "+9": 31, "-10": 33, "+10": 36
+};
+
+function buildHarmonicaTabXml(title: string, lanes: TabLane[]): string {
+  const lane = lanes.find(l => l.name === "H") || lanes[0];
+  const stepCount = lane.steps.length;
+  const totalSteps = Math.max(16, stepCount);
+  const stepsPerMeasure = 16;
+  const measures: string[] = [];
+
+  for (let m = 0; m < Math.ceil(totalSteps / stepsPerMeasure); m++) {
+    const start = m * stepsPerMeasure;
+    const end = Math.min(totalSteps, start + stepsPerMeasure);
+    let notesXml = "";
+    for (let i = start; i < end; i++) {
+      const tok = lane.steps[i] || "-";
+      const offset = HARMONICA_MAP[tok];
+      if (offset === undefined) {
+        notesXml += `<note><rest/><duration>1</duration><voice>1</voice><type>16th</type></note>`;
+        continue;
+      }
+      const midi = 48 + offset;
+      notesXml += `<note>${midiToPitchXml(midi)}<duration>1</duration><voice>1</voice><type>16th</type></note>`;
+    }
+    const attrs = m === 0 ? `<attributes><divisions>4</divisions><key><fifths>0</fifths></key><time><beats>4</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>` : "";
+    measures.push(`<measure number="${m + 1}">${attrs}${notesXml}</measure>`);
+  }
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="3.1">
+  <work><work-title>${escapeXml(title)}</work-title></work>
+  <part-list><score-part id="P1"><part-name>Armónica</part-name></score-part></part-list>
+  <part id="P1">${measures.join("")}</part>
+</score-partwise>`;
+}
+
+function midiToHarmonica(midi: number): string {
+  const offset = midi - 48;
+  const entry = Object.entries(HARMONICA_MAP).find(([, v]) => v === offset);
+  return entry ? entry[0] : "-";
+}
 
 /**
  * Parses free-form TAB text into normalized lane rows.
@@ -68,19 +112,31 @@ function normalizeTabToken(token: string): string {
   const low = t.toLowerCase();
   if (low === "r" || low === "rest") return "-";
   if (low === "x" || low === "o" || low === "*") return low;
+  if (low === "l" || low === "_") return "L";
+  if (/^\(\d+\)$/.test(t)) return t;
   if (/^\d+$/.test(t)) return t;
   const fretMatch = t.match(/\d+/);
   if (fretMatch) return fretMatch[0];
   return "-";
 }
 
-function tokenToFret(token: string): number | null {
-  const t = token.trim();
-  if (!t || t === "-" || t === "--" || t === "x") return null;
-  if (!/^\d+$/.test(t)) return null;
-  const n = Number(t);
-  if (!Number.isFinite(n) || n < 0 || n > 30) return null;
-  return n;
+function tokenToFret(token: string): { fret: number | null, ghost: boolean, tie: boolean } {
+  const t = token.trim().toLowerCase();
+  let ghost = false;
+  let tie = false;
+  let fret: number | null = null;
+
+  if (t === "l" || t === "_") {
+    tie = true;
+  } else if (t.startsWith("(") && t.endsWith(")")) {
+    ghost = true;
+    fret = Number(t.slice(1, -1));
+  } else if (/^\d+$/.test(t)) {
+    fret = Number(t);
+  }
+
+  if (fret !== null && (!Number.isFinite(fret) || fret < 0 || fret > 30)) fret = null;
+  return { fret, ghost, tie };
 }
 
 /** Map user lane labels to canonical names (LT/HT vs T1/T2, etc.). */
@@ -119,6 +175,7 @@ function buildStringTabXml(
   title: string,
   instrument: "guitar" | "bass" | "keyboard",
   lanes: TabLane[],
+  rawLyrics?: string,
 ): string {
   const tuning = instrument === "guitar" ? GUITAR_TUNING : instrument === "bass" ? BASS_TUNING : KEYBOARD_TUNING;
   const laneOrder = instrument === "guitar" ? GUITAR_LANE_ORDER : instrument === "bass" ? BASS_LANE_ORDER : KEYBOARD_LANE_ORDER;
@@ -130,42 +187,80 @@ function buildStringTabXml(
     if (!laneMap.has(key) && key) laneMap.set(key, lanes.indexOf(lane));
   });
   const usedKeys = laneOrder.filter((k) => laneMap.has(k));
-  if (!usedKeys.length) throw new Error("Invalid tab: missing string lanes.");
+  if (!usedKeys.length) throw new Error(t("musicxmlTabMissingStringLanes"));
 
   const stepCount = Math.max(...usedKeys.map((k) => lanes[laneMap.get(k)!].steps.length));
   const totalSteps = Math.max(16, stepCount);
-  const divisions = 4;
-  const beatsPerMeasure = 4;
   const stepsPerMeasure = 16;
   const measures: string[] = [];
+
+  // Parse lyrics to find section boundaries
+  let lyricsParsed: any[] = [];
+  try { lyricsParsed = JSON.parse(rawLyrics || "[]"); } catch { }
+  let currentMeasure = 1;
+  const sectionMap = new Map<number, string>();
+  if (Array.isArray(lyricsParsed)) {
+    lyricsParsed.forEach(sec => {
+      sectionMap.set(currentMeasure, String(sec.type || "seccion").toUpperCase());
+      currentMeasure += Math.max(1, Number(sec.measure || 1));
+    });
+  }
 
   for (let m = 0; m < Math.ceil(totalSteps / stepsPerMeasure); m++) {
     const start = m * stepsPerMeasure;
     const end = Math.min(totalSteps, start + stepsPerMeasure);
+    const measureNum = m + 1;
     let notesXml = "";
+    
+    // Inject rehearsal mark if this measure starts a section
+    const rehearsalMark = sectionMap.has(measureNum) 
+      ? `<direction placement="above"><direction-type><rehearsal font-weight="bold">${escapeXml(sectionMap.get(measureNum)!)}</rehearsal></direction-type></direction>`
+      : "";
+
     for (let i = start; i < end; i++) {
-      const chordNotes: string[] = [];
+      const chordNotes: Array<{ pitchXml: string, ghost: boolean, tie: boolean }> = [];
       usedKeys.forEach((k) => {
         const lane = lanes[laneMap.get(k)!];
         const tok = lane.steps[i] || "-";
-        const fret = tokenToFret(tok);
-        if (fret === null) return;
-        const midi = (tuning as Record<string, number>)[k] + fret;
-        chordNotes.push(midiToPitchXml(midi));
+        const spec = tokenToFret(tok);
+        if (spec.fret === null && !spec.tie) return;
+        
+        let pitchXml = "";
+        if (spec.fret !== null) {
+          const midi = (tuning as Record<string, number>)[k] + spec.fret;
+          pitchXml = midiToPitchXml(midi);
+        } else if (spec.tie) {
+          // Find previous note in this lane to get pitch
+          let prevFret: number | null = null;
+          for (let pi = i - 1; pi >= 0; pi--) {
+            const pTok = lane.steps[pi] || "-";
+            const pSpec = tokenToFret(pTok);
+            if (pSpec.fret !== null) { prevFret = pSpec.fret; break; }
+          }
+          if (prevFret !== null) {
+            const midi = (tuning as Record<string, number>)[k] + prevFret;
+            pitchXml = midiToPitchXml(midi);
+          }
+        }
+        if (pitchXml) chordNotes.push({ pitchXml, ghost: spec.ghost, tie: spec.tie });
       });
+
       if (!chordNotes.length) {
         notesXml += `<note><rest/><duration>1</duration><voice>1</voice><type>16th</type></note>`;
         continue;
       }
-      chordNotes.forEach((pitchXml, idx) => {
-        notesXml += `<note>${idx > 0 ? "<chord/>" : ""}${pitchXml}<duration>1</duration><voice>1</voice><type>16th</type></note>`;
+
+      chordNotes.forEach((n, idx) => {
+        const ghostAttr = n.ghost ? ' parentheses="yes"' : '';
+        const notations = (n.tie || n.ghost) ? `<notations>${n.tie ? '<tied type="stop"/>' : ''}</notations>` : '';
+        notesXml += `<note>${idx > 0 ? "<chord/>" : ""}${n.pitchXml}<duration>1</duration><voice>1</voice><type>16th</type>${n.tie ? '<tie type="stop"/>' : ''}<notehead${ghostAttr}>normal</notehead>${notations}</note>`;
       });
     }
     const attrs =
       m === 0
-        ? `<attributes><divisions>${divisions}</divisions><key><fifths>0</fifths></key><time><beats>${beatsPerMeasure}</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>`
+        ? `<attributes><divisions>4</divisions><key><fifths>0</fifths></key><time><beats>4</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>`
         : "";
-    measures.push(`<measure number="${m + 1}">${attrs}${notesXml}</measure>`);
+    measures.push(`<measure number="${measureNum}">${attrs}${rehearsalMark}${notesXml}</measure>`);
   }
 
   const partName = instrument === "guitar" ? "Guitarra" : instrument === "bass" ? "Bajo" : "Teclado";
@@ -181,7 +276,7 @@ function buildStringTabXml(
 </score-partwise>`;
 }
 
-function buildDrumTabXml(title: string, lanes: TabLane[]): string {
+function buildDrumTabXml(title: string, lanes: TabLane[], rawLyrics?: string): string {
   const laneMap = new Map<string, TabLane>();
   lanes.forEach((lane) => {
     if (!lane.name) return;
@@ -193,17 +288,35 @@ function buildDrumTabXml(title: string, lanes: TabLane[]): string {
     }
   });
   const used = [...laneMap.entries()];
-  if (!used.length) throw new Error("Invalid drum tab: use lanes like HH|, SD|, BD|, LT|, HT|.");
+  if (!used.length) throw new Error(t("musicxmlDrumTabInvalidLanes"));
 
   const stepCount = Math.max(...used.map(([, lane]) => lane.steps.length));
   const totalSteps = Math.max(16, stepCount);
   const stepsPerMeasure = 16;
   const measures: string[] = [];
 
+  // Parse lyrics for rehearsal marks
+  let lyricsParsed: any[] = [];
+  try { lyricsParsed = JSON.parse(rawLyrics || "[]"); } catch { }
+  let currentMeasure = 1;
+  const sectionMap = new Map<number, string>();
+  if (Array.isArray(lyricsParsed)) {
+    lyricsParsed.forEach(sec => {
+      sectionMap.set(currentMeasure, String(sec.type || "sec").toUpperCase());
+      currentMeasure += Math.max(1, Number(sec.measure || 1));
+    });
+  }
+
   for (let m = 0; m < Math.ceil(totalSteps / stepsPerMeasure); m++) {
     const start = m * stepsPerMeasure;
     const end = Math.min(totalSteps, start + stepsPerMeasure);
+    const measureNum = m + 1;
     let notesXml = "";
+
+    const rehearsalMark = sectionMap.has(measureNum) 
+      ? `<direction placement="above"><direction-type><rehearsal font-weight="bold">${escapeXml(sectionMap.get(measureNum)!)}</rehearsal></direction-type></direction>`
+      : "";
+
     for (let i = start; i < end; i++) {
       const hits: string[] = [];
       used.forEach(([name, lane]) => {
@@ -228,7 +341,7 @@ function buildDrumTabXml(title: string, lanes: TabLane[]): string {
       m === 0
         ? "<attributes><divisions>4</divisions><key><fifths>0</fifths></key><time><beats>4</beats><beat-type>4</beat-type></time><clef><sign>percussion</sign><line>2</line></clef></attributes>"
         : "";
-    measures.push(`<measure number="${m + 1}">${attrs}${notesXml}</measure>`);
+    measures.push(`<measure number="${measureNum}">${attrs}${rehearsalMark}${notesXml}</measure>`);
   }
 
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -250,11 +363,13 @@ export function buildXmlFromTab(
   title: string,
   instrument: TabInstrument,
   raw: string,
+  rawLyrics?: string,
 ): string {
   const lanes = normalizeTabLines(raw);
-  if (!lanes.length) throw new Error("Write tablature before generating.");
-  if (instrument === "drums") return buildDrumTabXml(title, lanes);
-  return buildStringTabXml(title, instrument, lanes);
+  if (!lanes.length) throw new Error(t("musicxmlWriteTabFirst"));
+  if (instrument === "drums") return buildDrumTabXml(title, lanes, rawLyrics);
+  if (instrument === "harmonica") return buildHarmonicaTabXml(title, lanes);
+  return buildStringTabXml(title, instrument as any, lanes, rawLyrics);
 }
 
 function listPartElements(doc: Document): Element[] {
@@ -563,6 +678,32 @@ export function buildTabFromXml(
   const instrument = preferredInstrument ?? inferDefaultInstrument(doc);
   const partEl = selectBestPartEl(doc, instrument);
   const measures = partEl ? directChildElements(partEl, "measure") : [];
+
+  if (instrument === "harmonica") {
+    const steps: string[] = [];
+    measures.forEach((m) => {
+      directChildElements(m, "note").forEach((n) => {
+        if (directChildElements(n, "chord").length) return;
+        if (directChildElements(n, "rest").length) {
+          steps.push("-");
+          return;
+        }
+        const p = directChildElements(n, "pitch")[0];
+        if (!p) {
+          steps.push("-");
+          return;
+        }
+        const midi = pitchToMidi(
+          directChildText(p, "step"),
+          Number.parseInt(directChildText(p, "alter"), 10) || 0,
+          Number.parseInt(directChildText(p, "octave"), 10) || 4,
+        );
+        steps.push(midiToHarmonica(midi));
+      });
+    });
+    const tabText = `H| ${steps.join(" ")}`;
+    return { instrument, tabText };
+  }
 
   if (instrument === "drums") {
     const lanes = createLaneState(DRUM_TAB_ORDER);

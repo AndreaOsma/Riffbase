@@ -82,3 +82,26 @@ export function transposeTextChords(text: string, semitones: number): string {
     .map((part) => (/\s+/.test(part) ? part : transposeInlineToken(part, semitones)))
     .join("");
 }
+
+export type ChordFingering = {
+  strings: (number | 'x')[]; // 0-based frets for E,A,D,G,B,e
+  fingers?: number[];
+};
+
+const CHORD_DICT: Record<string, ChordFingering> = {
+  "C": { strings: ['x', 3, 2, 0, 1, 0] },
+  "D": { strings: ['x', 'x', 0, 2, 3, 2] },
+  "E": { strings: [0, 2, 2, 1, 0, 0] },
+  "G": { strings: [3, 2, 0, 0, 0, 3] },
+  "A": { strings: ['x', 0, 2, 2, 2, 0] },
+  "Am": { strings: ['x', 0, 2, 2, 1, 0] },
+  "Dm": { strings: ['x', 'x', 0, 2, 3, 1] },
+  "Em": { strings: [0, 2, 2, 0, 0, 0] },
+  "Bm": { strings: ['x', 2, 4, 4, 3, 2] },
+  "F": { strings: [1, 3, 3, 2, 1, 1] },
+};
+
+export function getChordFingering(chord: string): ChordFingering | null {
+  const clean = chord.replace(/[\[\]\(\)]/g, "").trim();
+  return CHORD_DICT[clean] || null;
+}

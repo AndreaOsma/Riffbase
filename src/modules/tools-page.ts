@@ -16,7 +16,7 @@ import {
   type JobPoll,
   type TranscriptionActiveMeta,
 } from "../services/transcription-background";
-import { buildTabFromXml } from "../musicxml/tabs";
+import { buildTabFromXml } from "../domain/musicxml";
 import { fetchJson } from "../utils/http";
 import { writeSessionState } from "../utils/session-storage";
 import { escapeHtml } from "../utils/sanitize";
@@ -80,8 +80,8 @@ function postMultipartWithUploadProgress(
         text: typeof xhr.response === "string" ? xhr.response : "",
       });
     });
-    xhr.addEventListener("error", () => reject(new Error("Network error")));
-    xhr.addEventListener("abort", () => reject(new Error("Aborted")));
+    xhr.addEventListener("error", () => reject(new Error(t("toolsErrorNetwork"))));
+    xhr.addEventListener("abort", () => reject(new Error(t("toolsErrorAborted"))));
     xhr.send(fd);
   });
 }
@@ -98,7 +98,7 @@ function downloadText(filename: string, content: string, mime: string): void {
 
 function baseFilename(name: string): string {
   const base = name.replace(/[/\\]/g, "").replace(/\.[^.]+$/, "");
-  return base.trim() || "transcription";
+  return base.trim() || t("toolsDefaultFileBase");
 }
 
 export function mountToolsPage(cont: HTMLElement, showToast: (msg: string, variant?: "success" | "error" | "info", duration?: number) => void): void {
@@ -204,7 +204,7 @@ export function mountToolsPage(cont: HTMLElement, showToast: (msg: string, varia
   let operationStartedAt = Date.now();
   let uploadPct: number | null = 0;
   let lastServerJob: JobPoll | null = null;
-  let repaintTimer: ReturnType<typeof setInterval> | null = null;
+  let repaintTimer: number | null = null;
   let waitingOnJobId: string | null = null;
 
   function stageLabel(stage: string): string {
@@ -263,7 +263,7 @@ export function mountToolsPage(cont: HTMLElement, showToast: (msg: string, varia
       uploadPct = 0;
     } else {
       stopRepaintTimer();
-      repaintTimer = window.setInterval(repaintProgress, 280);
+      repaintTimer = window.setInterval(repaintProgress, 280) as unknown as number;
       repaintProgress();
     }
   }
@@ -278,7 +278,7 @@ export function mountToolsPage(cont: HTMLElement, showToast: (msg: string, varia
     const src = meta?.source;
     if (src === "midi") return tr("toolsSourceMidi");
     if (src === "audio") return tr("toolsSourceAudio");
-    return "—";
+    return t("toolsMetaUnknown");
   }
 
   async function loadHistory(): Promise<void> {
@@ -292,12 +292,12 @@ export function mountToolsPage(cont: HTMLElement, showToast: (msg: string, varia
       }
       const parts: string[] = [];
       for (const r of rows) {
-        const fn = escapeHtml(r.filename || "—");
+        const fn = escapeHtml(r.filename || t("toolsMetaUnknown"));
         const when = escapeHtml(formatHistoryWhen(r.finished_at || r.created_at));
         const src = escapeHtml(historySourceLabel(r.meta));
         const st = r.status === "done" ? tr("toolsStatusDone") : tr("toolsStatusError");
         const stHtml = escapeHtml(st);
-        let songCell = "—";
+        let songCell = t("toolsMetaUnknown");
         if (r.song_title) {
           songCell = escapeHtml(r.song_title);
         } else if (r.song_id != null) {
@@ -314,7 +314,7 @@ export function mountToolsPage(cont: HTMLElement, showToast: (msg: string, varia
             ? `${stHtml}<div class="label-muted" style="font-size:0.78rem;margin-top:0.2rem;" title="${errTitle}">${errHint}${(r.error_message?.length || 0) > 120 ? "…" : ""}</div>`
             : `${stHtml}${savedTag}`;
         const dlUrl = `${API_TRANSCRIPTION_HISTORY}/${r.id}/musicxml`;
-        const baseName = baseFilename(r.filename || "score");
+        const baseName = baseFilename(r.filename || t("toolsDefaultScoreBase"));
         const actions: string[] = [];
         if (r.status === "done") {
           actions.push(
@@ -369,12 +369,12 @@ export function mountToolsPage(cont: HTMLElement, showToast: (msg: string, varia
     if (m) {
       const parts: string[] = [];
       if (m.source === "midi") {
-        parts.push(`${tr("toolsMetaSource")}: MIDI`);
+        parts.push(`${tr("toolsMetaSource")}: ${tr("toolsMetaMidiLabel")}`);
         if (typeof m.parts === "number") parts.push(`${tr("toolsMetaMidiTracks")}: ${m.parts}`);
       } else {
-        parts.push(`${tr("toolsMetaSource")}: audio`);
+        parts.push(`${tr("toolsMetaSource")}: ${tr("toolsMetaAudioLabel")}`);
         if (typeof m.note_events === "number") parts.push(`${tr("toolsMetaNotes")}: ${m.note_events}`);
-        if (typeof m.midi_instruments === "number") parts.push(`MIDI: ${m.midi_instruments}`);
+        if (typeof m.midi_instruments === "number") parts.push(`${tr("toolsMetaMidiLabel")}: ${m.midi_instruments}`);
       }
       metaEl.textContent = parts.join(" · ");
       metaEl.style.display = "block";
@@ -384,7 +384,7 @@ export function mountToolsPage(cont: HTMLElement, showToast: (msg: string, varia
   function handleTerminalFromPoll(final: JobPoll, meta: TranscriptionActiveMeta): void {
     try {
       if (final.status === "error") {
-        const err = String(final.error || "Error");
+        const err = String(final.error || tr("toolsErrorGeneric"));
         if (final.code === 503) {
           showToast(`${tr("toolsUnavailable")} ${err}`, "error", 5200);
         } else {

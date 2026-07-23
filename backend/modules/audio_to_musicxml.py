@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-logger = logging.getLogger("studio-api")
+logger = logging.getLogger("riffbase-api")
 
 ProgressCb = Callable[[int, str], None]
 

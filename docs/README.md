@@ -1,15 +1,17 @@
-# Music Studio Docs
-
-This folder contains the maintained technical docs for `apps/music-studio`.
+# Documentation
 
 | Document | Description |
 | -------- | ----------- |
-| [STACK.md](STACK.md) | Frontend stack summary (Vite, OSMD, WaveSurfer, architecture notes). |
-| [DOCKER.md](DOCKER.md) | Self-hosted Docker deployment (web + Studio API + SQLite), including Cloudflare Access env inputs. |
+| [STACK.md](STACK.md) | Frontend stack (Vite, OSMD, WaveSurfer). |
+| [DOCKER.md](DOCKER.md) | Self-hosted Docker Compose (web + API + SQLite). |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | How to contribute; secret-scan false positives. |
+| [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | Community standards. |
+| [RUNBOOK.md](RUNBOOK.md) | Operations, SQLite backup and restore. |
+| [examples/branding.py.example](examples/branding.py.example) | Sample branding constants (optional). |
+| [saas/LICENSE-STRATEGY.md](saas/LICENSE-STRATEGY.md) | Open-core / source-available licensing. |
+| [saas/TERMS.md](saas/TERMS.md) | Hosted service terms (draft). |
+| [saas/PRIVACY.md](saas/PRIVACY.md) | Hosted privacy policy (draft). |
 
-## Scope
+Vulnerability reporting lives at the repo root: [SECURITY.md](../SECURITY.md).
 
-- Product overview, setup, and feature summary live in the app root [`README.md`](../README.md).
-- License remains at app root (`../LICENSE`) for repository tooling and GitHub detection.
-
-If you add new docs, keep this index updated and remove links to files that do not exist.
+The repository **README** at the project root is the public product overview. **License** stays at the root (`LICENSE`) for GitHub detection.

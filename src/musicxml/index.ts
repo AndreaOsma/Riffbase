@@ -25,6 +25,13 @@ export {
 export type { TabInstrument, TabLane } from "./tabs";
 
 export {
+  buildXmlFromTabData,
+  buildTabDataFromXml,
+  tryParseTabData,
+  canvasInstrumentToTabInstrument,
+} from "./tab-canvas";
+
+export {
   parseScoreAudioEvents,
   ScorePlaybackController,
 } from "./playback";

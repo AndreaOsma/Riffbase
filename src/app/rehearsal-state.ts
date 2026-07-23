@@ -2,10 +2,11 @@
  * Shared rehearsal UI state and default teleprompter copy synced with locale.
  */
 
-import WaveSurfer from "wavesurfer.js";
 import { t } from "../i18n";
-import type { OsmdAdapter } from "../osmd/OsmdAdapter";
+import type { OsmdAdapter } from "../integrations/osmd";
+import type { AlphaTabRenderer } from "../osmd/AlphaTabRenderer";
 import type { InstrumentSimEngine } from "../utils/instrument-sim";
+import type { ToneAssetRow } from "../types/tone-assets";
 import { readRehearsalPrefs } from "../utils/rehearsal-prefs";
 
 export const SCORE_ZOOM_MIN = 0.45;
@@ -19,7 +20,10 @@ export type TeleprompterController = {
 /** Mutable rehearsal / score session (shared by rehearsal-session and mount-score-rehearsal). */
 export const RS = {
   osmdAdapter: null as OsmdAdapter | null,
-  wavesurfer: undefined as WaveSurfer | undefined,
+  atRenderer: null as AlphaTabRenderer | null,
+  atCanvasRenderer: null as AlphaTabRenderer | null,
+  scoreSource: "none" as "none" | "musicxml" | "gp",
+  wavesurfer: undefined as import("wavesurfer.js").default | undefined,
   scoreZoom: 1,
   liveModeEnabled: false,
   autoScrollTimer: null as number | null,
@@ -49,25 +53,52 @@ export const RS = {
   currentScoreXml: "",
   currentArrangementId: "",
   currentTrackId: "",
+  currentSongLyricsRaw: "" as string,
   currentScoreRevision: 0,
   currentTabRevision: 0,
   tabCursorStep: 0,
+  tabCursorLane: "" as string,
   tabSections: {} as Record<string, { tab_text?: string; updated_at?: string }>,
-  notationViewMode: "score" as "score" | "tab",
+  /** OSMD score strip visible above tab editor. */
+  scoreOverlayVisible: false,
+  /** Per-measure lyrics strip above score/tab (same measure widths). */
+  lyricsOverlayVisible: false,
+  /** @deprecated Prefer scoreOverlayVisible. */
+  notationViewMode: "tab" as "score" | "tab",
   scoreDirty: false,
   scoreSaveInFlight: false,
   scoreAutosaveTimer: null as number | null,
   tabSimEngine: null as InstrumentSimEngine | null,
   tabSimPlaying: false,
   paintTabSimStepRuler: null as ((total: number, activeStep: number) => void) | null,
+  tabCanvasEditor: null as unknown, // TabEditorCanvas instance (typed unknown to avoid circular import)
   memberModeEnabled: false,
   rightClickUnlocked: false,
+  audioSpeed: 1,
+  audioLoopA: null as number | null,
+  audioLoopB: null as number | null,
+  bpmRampActive: false,
+  bpmRampTarget: 120,
+  bpmRampStep: 5,
+  bpmRampBarsPerStep: 2,
+  bpmRampBeatCount: 0,
+  transposeOffset: 0,
+  activeVoiceFilter: "all" as string,
+  currentSongKeyCenter: "" as string,
+  /** Tone bridge assets for the loaded song (IRs / chain metadata). */
+  songToneAssets: [] as ToneAssetRow[],
+  /** Selected tone asset id for tab simulation (empty = built-in preset only). */
+  selectedToneAssetId: "" as string,
+  gpFileBytes: null as Uint8Array | null,
 };
 
 {
   const prefs = readRehearsalPrefs();
   RS.teleprompterFontPx = prefs.teleprompterFontPx;
   RS.teleprompterScrollSpeed = prefs.teleprompterScrollSpeed;
+  RS.scoreOverlayVisible = prefs.scoreOverlayVisible;
+  RS.lyricsOverlayVisible = prefs.lyricsOverlayVisible;
+  RS.notationViewMode = "tab";
 }
 
 /** Run after `initializeLocale()` so default teleprompter strings match the active dictionary. */

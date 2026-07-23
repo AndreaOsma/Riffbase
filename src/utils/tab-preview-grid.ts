@@ -3,19 +3,14 @@
  */
 
 import { escapeHtml } from "./sanitize";
-import { t } from "../i18n";
 
 export type TabPreviewGridOptions = {
   /** Max columns shown (horizontal scroll still applies via parent). Default 96. */
   maxSteps?: number;
-  /** First absolute column to render (0-based). */
-  startCol?: number;
   /** Highlight this column (0-based), e.g. playhead / composer cursor. */
   activeCol?: number | null;
   /** Shown under the grid when the row was truncated to maxSteps. */
   truncateHint?: string;
-  /** Enables inline editable cells for grid hosts that support it. */
-  editable?: boolean;
 };
 
 function displayLane(lane: string): string {
@@ -61,31 +56,25 @@ export function renderTabPreviewGrid(tabText: string, opts?: TabPreviewGridOptio
   }
 
   const maxStepsRaw = parsed.reduce((acc, row) => Math.max(acc, row.cells.length), 0);
-  const safeStart = Math.max(0, Math.min(Math.max(0, maxStepsRaw - 1), Number(opts?.startCol || 0)));
-  const maxSteps = Math.min(maxStepsCap, Math.max(1, maxStepsRaw - safeStart));
-  const endExclusive = Math.min(maxStepsRaw, safeStart + maxSteps);
-  const truncated = safeStart > 0 || endExclusive < maxStepsRaw;
+  const maxSteps = Math.min(maxStepsCap, Math.max(1, maxStepsRaw));
+  const truncated = maxStepsRaw > maxSteps;
   const gridColumns = `56px repeat(${maxSteps}, minmax(26px, 1fr))`;
 
   const header = Array.from({ length: maxSteps }, (_, idx) => {
-    const absIdx = safeStart + idx;
-    const step = absIdx + 1;
+    const step = idx + 1;
     const mark = step % 4 === 0 ? String(step) : "";
     const cur = activeCol !== null && idx === activeCol ? " tab-grid__hdr--cursor" : "";
-    const beatClass = step % 4 === 0 ? " tab-grid__hdr--bar" : step % 2 === 0 ? " tab-grid__hdr--beat" : "";
-    return `<div class="tab-grid__hdr${cur}${beatClass}">${mark ? escapeHtml(mark) : ""}</div>`;
+    return `<div class="tab-grid__hdr${cur}">${mark ? escapeHtml(mark) : ""}</div>`;
   }).join("");
 
   const rowsHtml = parsed
     .map((row) => {
       const cells = Array.from({ length: maxSteps }, (_, idx) => {
-        const absIdx = safeStart + idx;
-        const token = String(row.cells[absIdx] || "-");
+        const token = String(row.cells[idx] || "-");
         const kind = cellKind(token);
         const cur = activeCol !== null && idx === activeCol ? " tab-grid__cell--cursor" : "";
         const kindClass = `tab-grid__cell--${kind}`;
-        const beatClass = (absIdx + 1) % 4 === 0 ? " tab-grid__cell--bar" : (absIdx + 1) % 2 === 0 ? " tab-grid__cell--beat" : "";
-        return `<div class="tab-grid__cell ${kindClass}${cur}${beatClass}" data-lane="${escapeHtml(row.lane)}" data-col="${absIdx}" data-token="${escapeHtml(token)}"${opts?.editable ? ' contenteditable="true" spellcheck="false"' : ""}>${escapeHtml(token)}</div>`;
+        return `<div class="tab-grid__cell ${kindClass}${cur}">${escapeHtml(token)}</div>`;
       }).join("");
       return `<div class="tab-grid__row" style="grid-template-columns:${gridColumns}"><div class="tab-grid__lane">${escapeHtml(displayLane(row.lane))}|</div>${cells}</div>`;
     })
@@ -95,7 +84,7 @@ export function renderTabPreviewGrid(tabText: string, opts?: TabPreviewGridOptio
     truncated && opts?.truncateHint
       ? `<div class="tab-grid__trunc">${escapeHtml(opts.truncateHint)}</div>`
       : truncated
-        ? `<div class="tab-grid__trunc">${escapeHtml(t("tabPreviewTruncated", { n: maxSteps }))} · ${safeStart + 1}-${endExclusive}</div>`
+        ? `<div class="tab-grid__trunc">${escapeHtml(`Showing first ${maxSteps} steps.`)}</div>`
         : "";
 
   return `<div class="tab-grid-wrap">

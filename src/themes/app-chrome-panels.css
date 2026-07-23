@@ -187,8 +187,8 @@ details.panel.advanced-xml .editor-xml {
   border-radius: 8px;
 }
 body[data-theme="light"] .editor-xml {
-  background: rgba(90, 39, 41, 0.08);
-  border-color: rgba(90, 39, 41, 0.42);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
   color: #2b1718;
 }
 
@@ -199,15 +199,15 @@ body[data-theme="light"] .editor-xml {
 
 #osmd-container {
   min-height: 240px;
-  background: #fffdf8;
-  border: 1px solid rgba(0, 0, 0, 0.12);
+  background: color-mix(in srgb, var(--surface) 40%, var(--bg));
+  border: 1px solid var(--border);
   border-radius: 8px;
   overflow: auto;
   padding: 0.6rem 0.5rem;
 }
 body[data-theme="light"] #osmd-container {
-  background: #ffffff;
-  border-color: rgba(20, 20, 20, 0.18);
+  background: color-mix(in srgb, #ffffff 90%, var(--surface));
+  border-color: var(--border);
 }
 
 #osmd-container svg {
@@ -232,6 +232,7 @@ body[data-theme="light"] .transport-dock .dock-meta {
 }
 
 body.live-mode .topbar,
+body.live-mode #menu-overlay,
 body.live-mode #menu-panel,
 body.live-mode .song-panel,
 body.live-mode .advanced-xml,
@@ -256,6 +257,136 @@ body.live-mode .score-panel {
   min-height: calc(100vh - 6.5rem);
 }
 
+/* Focused practice mode: hides everything except notation + transport */
+body.practice-mode .topbar,
+body.practice-mode #menu-overlay,
+body.practice-mode #menu-panel,
+body.practice-mode .song-panel,
+body.practice-mode #score-context-panel,
+body.practice-mode .tab-composer,
+body.practice-mode .tab-chord-area,
+body.practice-mode #tab-keyboard-visual,
+body.practice-mode .tab-advanced-settings,
+body.practice-mode #chord-panel,
+body.practice-mode #tuner-panel,
+body.practice-mode #scale-panel,
+body.practice-mode #bpm-ramp-panel,
+body.practice-mode #rec-takes-panel {
+  display: none !important;
+}
+
+body.practice-mode .toolbar {
+  position: sticky;
+  top: 0.4rem;
+  z-index: 50;
+}
+
+body.practice-mode #app {
+  max-width: 100%;
+  padding-bottom: 1rem;
+}
+
+body.practice-mode .score-panel,
+body.practice-mode #tab-view-panel {
+  min-height: calc(100vh - 7rem);
+}
+
+/* Mobile perform mode: read/play without TAB editor chrome */
+html.touch-viewport body.score-perform-mode .song-panel,
+html.touch-viewport body.score-perform-mode .tab-toolbar,
+html.touch-viewport body.score-perform-mode .tab-composer,
+html.touch-viewport body.score-perform-mode .tab-advanced-settings,
+html.touch-viewport body.score-perform-mode #tab-keyboard-visual,
+html.touch-viewport body.score-perform-mode .tab-dur-btn,
+html.touch-viewport body.score-perform-mode #btn-tab-add-measure,
+html.touch-viewport body.score-perform-mode #btn-tab-del-measure,
+html.touch-viewport body.score-perform-mode #btn-tab-dup-measure,
+html.touch-viewport body.score-perform-mode #btn-tab-canvas-export-png,
+html.touch-viewport body.score-perform-mode #btn-tab-to-score,
+html.touch-viewport body.score-perform-mode #btn-score-to-tab,
+html.touch-viewport body.score-perform-mode #btn-save-score,
+html.touch-viewport body.score-perform-mode #btn-arrangement-new,
+html.touch-viewport body.score-perform-mode #btn-track-new {
+  display: none !important;
+}
+
+html.touch-viewport body.score-perform-mode .transport-toolbar {
+  position: sticky;
+  top: calc(2.85rem + env(safe-area-inset-top, 0px));
+  z-index: 12;
+}
+
+/* Chord notation styles */
+.lyric-syllable {
+  display: inline-block;
+  position: relative;
+  vertical-align: bottom;
+  padding-top: 1.4em;
+}
+
+.lyric-chord {
+  position: absolute;
+  top: 0;
+  left: 0;
+  font-size: 0.65em;
+  font-weight: 700;
+  color: var(--accent);
+  white-space: nowrap;
+  line-height: 1.2;
+}
+
+.lyric-breath {
+  font-size: 0.75em;
+  margin: 0 0.1em;
+  vertical-align: middle;
+}
+
+.lyric-section {
+  margin-bottom: 1.4rem;
+}
+
+.lyric-section-head {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  margin-bottom: 0.5rem;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.lyric-voice-pill {
+  font-size: 0.6rem;
+  padding: 0.1rem 0.4rem;
+  border-radius: 99px;
+  font-weight: 600;
+  background: rgba(var(--accent-rgb), 0.15);
+  color: var(--accent);
+}
+
+.lyric-repeat-badge {
+  font-size: 0.6rem;
+  padding: 0.1rem 0.35rem;
+  border-radius: 4px;
+  background: var(--border);
+  color: var(--muted);
+}
+
+.lyric-vocal-notes {
+  font-size: 0.72rem;
+  color: var(--muted);
+  font-style: italic;
+  margin-bottom: 0.4rem;
+  padding: 0.3rem 0.6rem;
+  border-left: 2px solid var(--border);
+}
+
+.lyrics-text {
+  line-height: 2.2;
+}
+
 .pdf-print-header {
   display: none;
 }
@@ -271,6 +402,7 @@ body.live-mode .score-panel {
     margin: 0;
   }
   body.print-score .topbar,
+  body.print-score #menu-overlay,
   body.print-score #menu-panel,
   body.print-score header,
   body.print-score .song-panel,

@@ -33,6 +33,10 @@ export function readRehearsalPrefs(): RehearsalPrefs {
       tabSimPresetBass: parseBassPreset(parsed.tabSimPresetBass),
       tabSimPresetDrums: parseDrumsPreset(parsed.tabSimPresetDrums),
       tabSimDecayScale: Math.min(1.5, Math.max(0.45, Number(parsed.tabSimDecayScale) || 1)),
+      scoreOverlayVisible:
+        parsed.scoreOverlayVisible === true || parsed.notationViewMode === "score",
+      lyricsOverlayVisible: parsed.lyricsOverlayVisible === true,
+      notationViewMode: parsed.notationViewMode === "score" ? "score" : "tab",
     };
   } catch {
     return {
@@ -46,6 +50,9 @@ export function readRehearsalPrefs(): RehearsalPrefs {
       tabSimPresetBass: "finger",
       tabSimPresetDrums: "tight",
       tabSimDecayScale: 1,
+      scoreOverlayVisible: false,
+      lyricsOverlayVisible: false,
+      notationViewMode: "tab",
     };
   }
 }

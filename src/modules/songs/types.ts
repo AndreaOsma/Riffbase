@@ -1,19 +1,19 @@
-/**
- * Shared TypeScript types for the songs UI layer.
- */
+import type { ArrangementRow, RecordingRow, SongImage } from "../../types/api";
+import type { ToneAssetRow } from "../../types/tone-assets";
 
 // Shared row types for song list / detail
-export type SongRow = { 
-  id: number; 
-  title: string; 
-  slug: string; 
-  image_url?: string; 
-  primary_image?: string; 
-  album_cover?: string; 
-  published?: number; 
+export type SongRow = {
+  id: number;
+  title: string;
+  artist?: string;
+  slug: string;
+  image_url?: string;
+  primary_image?: string;
+  album_cover?: string;
+  published?: number;
   published_at?: string;
-  lyrics?: string; 
-  song_type?: string; 
+  lyrics?: string;
+  song_type?: string;
   lyrics_finalized?: number;
   bpm?: number;
   duration_seconds?: number;
@@ -24,7 +24,19 @@ export type SongRow = {
   vocal_notes?: string;
   intro_count_in?: number;
   gear_notes?: string;
-  recordings?: Array<{ id: number; label: string; url: string; recording_type?: string; created_at?: string }>;
-  images?: any[];
+  cover_url?: string;
+  song_musicxml?: string;
+  tab_text?: string;
+  tab_instrument?: string;
+  recordings?: RecordingRow[];
+  images?: SongImage[];
+  arrangements?: ArrangementRow[];
   has_score?: boolean;
+  has_gp_file?: boolean;
+  has_master?: boolean;
+  preview_audio_url?: string | null;
+  registration_genre?: string;
+  registration_authors_json?: string;
+  tone_assets?: ToneAssetRow[];
+  archived?: number;
 };

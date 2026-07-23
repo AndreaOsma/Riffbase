@@ -6,13 +6,11 @@ import { listResultsCount, t } from "../../i18n";
 import { API_SETLISTS } from "../../config";
 import { fetchJson, fetchOk } from "../../utils/http";
 import { escapeHtml } from "../../utils/sanitize";
-import { bindListShortcuts, confirmAction } from "../../utils/ui";
+import { bindListShortcuts } from "../../utils/ui";
+import type { SetlistRow, ShowToast } from "../../types/api";
 
-/**
- * Setlists index (search, create, links to detail).
- */
-export const renderSetlistsList = (container: HTMLElement, _showToast: Function) => {
-  let setlistsCache: any[] = [];
+export const renderSetlistsList = (container: HTMLElement, _showToast: ShowToast) => {
+  let setlistsCache: SetlistRow[] = [];
   container.innerHTML = `
     <div class="page-header">
       <h1>${t("menuSetlists")}</h1>
@@ -38,13 +36,13 @@ export const renderSetlistsList = (container: HTMLElement, _showToast: Function)
   `;
   bindListShortcuts({ searchInputId: "setlists-search", createButtonId: "btn-new-setlist" });
 
-  const renderSets = (sets: any[]) => {
+  const renderSets = (sets: SetlistRow[]) => {
     const list = document.getElementById("setlists-list");
     const count = document.getElementById("setlists-count");
     const searchInput = document.getElementById("setlists-search") as HTMLInputElement | null;
     if (!list) return;
     const query = (searchInput?.value || "").trim().toLowerCase();
-    const filtered = (sets || []).filter((s: any) => String(s.title || "").toLowerCase().includes(query));
+    const filtered = (sets || []).filter((s: SetlistRow) => String(s.title || "").toLowerCase().includes(query));
     if (count) count.textContent = listResultsCount(filtered.length);
     if (!sets || sets.length === 0) {
       list.innerHTML = `
@@ -64,15 +62,15 @@ export const renderSetlistsList = (container: HTMLElement, _showToast: Function)
       `;
       return;
     }
-    list.innerHTML = filtered.map((s: any) => `
-      <a href="/?view=setlist&setlist=${s.id}" class="panel" style="display:flex; justify-content:space-between; align-items:center; text-decoration:none;">
-        <div>
-          <strong style="color:white; font-size:1.1rem;">${escapeHtml(s.title)}</strong>
-          <div style="font-size:0.75rem; color:var(--muted); margin-top:0.2rem;">
+    list.innerHTML = filtered.map((s: SetlistRow) => `
+      <a href="/?view=setlist&setlist=${s.id}" class="panel list-link-card">
+        <div class="list-link-card__body">
+          <strong class="list-link-card__title">${escapeHtml(s.title)}</strong>
+          <div class="list-link-card__meta">
             ${s.event_title ? `📅 ${escapeHtml(s.event_date)} - ${escapeHtml(s.event_title)}` : t("setlistsNoRecentEvents")}
           </div>
         </div>
-        <span style="font-size:1.2rem;">➔</span>
+        <span class="list-link-card__chevron" aria-hidden="true">➔</span>
       </a>`).join("");
   };
 

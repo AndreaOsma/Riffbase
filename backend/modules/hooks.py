@@ -9,6 +9,7 @@ import uuid
 from flask import Flask, Response, abort, g, request
 
 from modules.auth import get_current_member, role_permission_flag, upsert_member
+from modules.constants import APP_RUNTIME, SAAS_API_REQUIRE_AUTH
 from modules.db import db, now_iso
 
 
@@ -27,9 +28,46 @@ def register_hooks(app: Flask, logger: logging.Logger) -> None:
         name = (request.headers.get("Cf-Access-Authenticated-User-Name") or "").strip() or None
         cf_user_id = (request.headers.get("Cf-Access-Authenticated-User-Id") or "").strip() or None
         try:
+            # Check if the CF email matches an existing member's alt_email.
+            # If so, bump last_seen without creating a duplicate account.
+            with db() as conn:
+                alt_row = conn.execute(
+                    "SELECT id FROM band_members WHERE alt_email = ?", (email,)
+                ).fetchone()
+                if alt_row is not None:
+                    conn.execute(
+                        "UPDATE band_members SET last_seen_at = ?, updated_at = ? WHERE id = ?",
+                        (now_iso(), now_iso(), int(alt_row["id"])),
+                    )
+                    return
             upsert_member(email=email, name=name, role=None, cf_user_id=cf_user_id, source="cloudflare_header", active=1)
         except Exception:
             logger.warning("could_not_upsert_cloudflare_member", exc_info=True)
+
+    @app.before_request
+    def enforce_saas_api_authentication() -> None:
+        if not (APP_RUNTIME == "saas" and SAAS_API_REQUIRE_AUTH):
+            return
+        if request.method == "OPTIONS":
+            return
+        if not request.path.startswith("/api/"):
+            return
+        public_paths = {
+            "/api/health",
+            "/api/runtime/features",
+            "/api/saas/runtime",
+            "/api/auth/login",
+            "/api/auth/setup",
+            "/api/auth/me",
+            "/api/billing/webhook",
+        }
+        if request.path in public_paths:
+            return
+        if request.path.startswith("/api/fleet/"):
+            return
+        member = get_current_member()
+        if member is None or int(member["active"] or 0) != 1:
+            abort(401, description="authentication required")
 
     @app.before_request
     def enforce_readonly_member_permissions() -> None:

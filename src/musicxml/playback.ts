@@ -4,6 +4,7 @@
 
 import { midiToHz } from "./pitch";
 import { directChildElements, directChildText, parseMusicXml } from "./xml-utils";
+import { t } from "../i18n";
 
 export type ScoreAudioEvent = {
   startSec: number;
@@ -116,7 +117,7 @@ export class ScorePlaybackController {
   async play(xml: string): Promise<void> {
     this.stop();
     const events = parseScoreAudioEvents(xml);
-    if (!events.length) throw new Error("No playable notes found in this score.");
+    if (!events.length) throw new Error(t("musicxmlNoPlayableNotes"));
 
     if (!this.ctx) this.ctx = new AudioContext();
     if (this.ctx.state === "suspended") await this.ctx.resume();

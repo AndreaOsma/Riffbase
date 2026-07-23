@@ -1,4 +1,4 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="108" fill="#141218" />
-  <text x="50%" y="54%" text-anchor="middle" dominant-baseline="middle" font-size="300">??</text>
+  <rect width="512" height="512" rx="108" fill="#141218"/>
+  <text x="256" y="370" text-anchor="middle" font-family="-apple-system,BlinkMacSystemFont,'Helvetica Neue',sans-serif" font-size="330" font-weight="700" fill="#e8c44a">R</text>
 </svg>

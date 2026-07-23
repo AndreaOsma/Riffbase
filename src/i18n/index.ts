@@ -41,9 +41,13 @@ export function canChooseLocale(): boolean {
   return true;
 }
 
+function safeFallbackLabel(locale: Locale): string {
+  return locale === "es" ? "Texto no disponible" : "Text unavailable";
+}
+
 function interpolate(template: string, replacements?: Record<string, string | number>): string {
-  if (!replacements) return template;
-  let s = template;
+  if (!replacements) return String(template);
+  let s = String(template);
   for (const [k, v] of Object.entries(replacements)) {
     s = s.replaceAll(`{${k}}`, String(v));
   }
@@ -52,7 +56,10 @@ function interpolate(template: string, replacements?: Record<string, string | nu
 
 export function t(key: LocaleKey, replacements?: Record<string, string | number>): string {
   const dict = dictionaries[currentLocale];
-  const raw = (dict[key] as string) || (key as string);
+  if (typeof key !== "string" || !key.trim()) {
+    return safeFallbackLabel(currentLocale);
+  }
+  const raw = (dict[key] as string) || safeFallbackLabel(currentLocale);
   return interpolate(raw, replacements);
 }
 

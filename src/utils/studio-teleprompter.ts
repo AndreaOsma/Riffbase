@@ -28,7 +28,11 @@ type OpenStudioTeleprompterInput = {
     maxSemitones?: number;
     onChangeContent?: (semitones: number) => string;
   };
+  renderSectionText?: (text: string, semitones: number) => string;
   onClose?: () => void;
+  initialCountIn?: number;
+  bpm?: number;
+  sections?: Array<{ label: string; startMeasure: number; endMeasure: number }>;
 };
 
 type TeleprompterController = {
@@ -90,7 +94,11 @@ export async function openStudioTeleprompter(input: OpenStudioTeleprompterInput)
     initialShowScore: input.initialShowScore ?? Boolean(scoreXml),
     initialShowTab: input.initialShowTab ?? Boolean(tabText),
     initialActiveSectionIndex: input.initialActiveSectionIndex,
+    initialCountIn: input.initialCountIn,
+    bpm: input.bpm,
+    sections: input.sections,
     transpose: input.transpose,
+    renderSectionText: input.renderSectionText,
     initialFontPx: prefs.teleprompterFontPx,
     initialScrollSpeed: prefs.teleprompterScrollSpeed,
     onFontChange: (next) => writeRehearsalPrefs({ teleprompterFontPx: next }),

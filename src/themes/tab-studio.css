@@ -1,0 +1,1095 @@
+/* Tab studio — TuxGuitar-inspired layout (linear tab + edit bar + track table) */
+
+.tab-studio.tab-tg-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+  min-height: min(72vh, 720px);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface);
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.12);
+}
+
+/* ── Main toolbar (transport) ── */
+.tab-tg-main-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0.28rem 0.4rem;
+  border-bottom: 1px solid var(--tab-tg-toolbar-border);
+  background: var(--tab-tg-toolbar-bg);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  position: relative;
+  z-index: 5;
+}
+
+.tab-tg-toolbar-audio {
+  position: relative;
+}
+
+.tab-tg-toolbar-audio > summary {
+  list-style: none;
+}
+
+.tab-tg-toolbar-audio > summary::-webkit-details-marker {
+  display: none;
+}
+
+.tab-tg-toolbar-audio > summary.tab-tg-tool--icon {
+  font-size: 0.95rem;
+  line-height: 1;
+}
+
+.tab-tg-toolbar-audio[open] > summary.tab-tg-tool {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--tab-tg-toolbar-border));
+}
+
+.tab-tg-audio-settings-panel {
+  position: absolute;
+  top: calc(100% + 0.25rem);
+  right: 0;
+  z-index: 30;
+  gap: 0.8rem;
+  min-width: min(92vw, 640px);
+  max-width: min(92vw, 640px);
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--surface) 92%, var(--tab-tg-toolbar-bg));
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
+}
+
+.tab-tg-audio-settings-grid {
+  display: flex;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.tab-tg-audio-settings-loop {
+  display: flex;
+  gap: 0.65rem;
+  align-items: center;
+  flex-wrap: wrap;
+  border-top: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  padding-top: 0.75rem;
+}
+
+.tab-tg-audio-settings-reset {
+  margin-left: auto;
+}
+
+.tab-tg-arrangement-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.2rem;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.tab-tg-arr-chip {
+  font-size: 0.68rem;
+  padding: 0.28rem 0.6rem 0.22rem;
+  border-radius: 4px 4px 0 0;
+  border: 1px solid transparent;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-family: inherit;
+  max-width: 11rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tab-tg-arr-chip:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.tab-tg-arr-chip.is-active {
+  color: var(--text);
+  background: color-mix(in srgb, var(--surface) 90%, var(--accent) 10%);
+  border-color: var(--border);
+  border-bottom-color: var(--accent);
+  font-weight: 600;
+}
+
+.tab-tg-arr-empty {
+  font-size: 0.68rem;
+  color: var(--muted);
+  padding: 0 0.35rem;
+}
+
+.tab-tg-toolbar-sep {
+  width: 1px;
+  height: 1.35rem;
+  background: var(--tab-tg-toolbar-border);
+  margin: 0 0.15rem;
+}
+
+.tab-tg-status {
+  margin-left: auto;
+  font-size: 0.68rem;
+  color: var(--muted);
+  padding-right: 0.35rem;
+  max-width: 42%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tab-tg-tool--labeled {
+  flex-direction: column;
+  gap: 0.05rem;
+  min-width: 2.5rem;
+  padding: 0.12rem 0.3rem;
+  min-height: 2.35rem;
+}
+
+.tab-tg-tool-text {
+  font-size: 0.52rem;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  max-width: 3.5rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tab-tg-tool-text--short {
+  max-width: 2.2rem;
+}
+
+.tab-tg-tool--play.tab-tg-tool--labeled {
+  min-width: 3.4rem;
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--tab-tg-toolbar-border));
+}
+
+.tab-tg-block-label {
+  display: block;
+  font-size: 0.5rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  text-align: center;
+  line-height: 1.1;
+  margin-bottom: 0.08rem;
+}
+
+/* ── Flat tool buttons (TG edit/main bar) ── */
+.tab-tg-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.85rem;
+  min-height: 1.85rem;
+  padding: 0.15rem 0.35rem;
+  margin: 0;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--text);
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  font-size: 0.8rem;
+  line-height: 1;
+  cursor: pointer;
+  user-select: none;
+}
+
+.tab-tg-tool:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  border-color: var(--tab-tg-toolbar-border);
+}
+
+.tab-tg-tool:active:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 14%, transparent);
+}
+
+.tab-tg-tool:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.tab-tg-tool.is-active,
+.tab-tg-tool.tab-tg-tool--active,
+.tab-tg-dur-btn.is-active {
+  background: var(--tab-tg-row-active);
+  border-color: var(--tab-tg-row-active-border);
+  color: var(--text);
+}
+
+.tab-tg-zoom-label {
+  font-size: 0.62rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  min-width: 2.1rem;
+  text-align: center;
+  user-select: none;
+}
+
+.tab-tg-tool--play {
+  min-width: 2.1rem;
+  font-size: 0.9rem;
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--tab-tg-toolbar-border));
+}
+
+.tab-tg-tool--play.is-playing {
+  background: color-mix(in srgb, #dc2626 25%, transparent);
+  border-color: color-mix(in srgb, #dc2626 45%, var(--tab-tg-toolbar-border));
+}
+
+/* ── Workspace: edit bar + editor ── */
+.tab-tg-workspace {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  border-bottom: 1px solid var(--tab-tg-toolbar-border);
+}
+
+.tab-tg-edit-bar {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.35rem;
+  width: 2.95rem;
+  flex-shrink: 0;
+  padding: 0.35rem 0.25rem;
+  border-right: 1px solid var(--border);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--surface) 88%, var(--bg)) 0%,
+    var(--tab-tg-edit-bg) 100%
+  );
+  box-shadow: inset -1px 0 0 color-mix(in srgb, var(--border) 50%, transparent);
+}
+
+.tab-tg-edit-block--dur .tab-tg-dur-btn {
+  font-size: 0.62rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  min-height: 1.65rem;
+  padding: 0.1rem 0.15rem;
+}
+
+.tab-tg-edit-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+  align-items: stretch;
+  padding-bottom: 0.28rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--tab-tg-toolbar-border) 65%, transparent);
+}
+
+.tab-tg-edit-block:last-of-type {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.tab-tg-edit-block--fx .tab-tg-tool {
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.tab-tg-select {
+  width: 100%;
+  font-size: 0.62rem;
+  padding: 0.15rem 0.1rem;
+  border: 1px solid var(--tab-tg-toolbar-border);
+  border-radius: 2px;
+  background: var(--tab-tg-toolbar-bg);
+  color: var(--text);
+  text-align: center;
+}
+
+.tab-tg-instrument-select {
+  font-size: 0.58rem;
+}
+
+.notation-technical-header-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.35rem;
+  text-align: right;
+  font-family: ui-monospace, monospace;
+  font-size: 0.9rem;
+}
+
+.notation-header-instrument {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.2rem;
+  margin-bottom: 0.15rem;
+}
+
+.notation-header-instrument-label {
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  font-size: 0.62rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.notation-header-instrument-select {
+  width: auto;
+  min-width: 7.5rem;
+  max-width: 100%;
+  font-size: 0.78rem;
+  padding: 0.25rem 0.45rem;
+  text-align: left;
+}
+
+.notation-header-tempo {
+  margin-top: 0.15rem;
+}
+
+.notation-rehearsal-mode-btn {
+  margin-top: 0.65rem;
+  font-size: 0.78rem;
+  letter-spacing: 0.02em;
+}
+
+.notation-header-bpm-chip {
+  font-family: ui-monospace, monospace;
+  font-size: 0.72rem;
+}
+
+.tab-tg-edit-more {
+  position: relative;
+}
+
+.tab-tg-edit-more > summary {
+  list-style: none;
+}
+
+.tab-tg-edit-more > summary::-webkit-details-marker {
+  display: none;
+}
+
+.tab-tg-chord-more {
+  position: relative;
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.tab-tg-chord-more > summary {
+  list-style: none;
+}
+
+.tab-tg-chord-more > summary::-webkit-details-marker {
+  display: none;
+}
+
+.tab-tg-chord-more-trigger {
+  font-weight: 700;
+}
+
+.tab-tg-chord-panel {
+  position: absolute;
+  left: calc(100% + 4px);
+  top: 0;
+  z-index: 22;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  width: min(9.5rem, 42vw);
+  max-height: min(52vh, 360px);
+  padding: 0.45rem;
+  border: 1px solid var(--tab-tg-toolbar-border);
+  border-radius: 4px;
+  background: var(--tab-tg-toolbar-bg);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22);
+}
+
+.tab-tg-chord-panel-title {
+  font-size: 0.58rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+.tab-tg-chord-build {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 0.2rem;
+  align-items: center;
+}
+
+.tab-tg-chord-select {
+  font-size: 0.62rem;
+  min-width: 0;
+}
+
+.tab-tg-chord-insert {
+  min-width: 1.65rem;
+  font-weight: 700;
+}
+
+.tab-tg-chord-search {
+  width: 100%;
+  font-size: 0.62rem;
+  padding: 0.2rem 0.35rem;
+  border: 1px solid var(--tab-tg-toolbar-border);
+  border-radius: 2px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.tab-tg-chord-palette {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.2rem;
+  overflow-y: auto;
+  max-height: min(40vh, 280px);
+  padding-right: 0.1rem;
+}
+
+.tab-tg-chord-btn {
+  font-size: 0.62rem;
+  font-weight: 600;
+  padding: 0.22rem 0.1rem;
+  border: 1px solid var(--tab-tg-toolbar-border);
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--surface) 85%, transparent);
+  color: var(--text);
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.tab-tg-chord-btn:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.tab-tg-chord-empty {
+  grid-column: 1 / -1;
+  font-size: 0.62rem;
+  color: var(--muted);
+  text-align: center;
+  padding: 0.35rem;
+}
+
+.tab-tg-edit-more-panel {
+  position: absolute;
+  left: calc(100% + 4px);
+  top: 0;
+  z-index: 20;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem;
+  width: max-content;
+  max-width: min(220px, 80vw);
+  padding: 0.35rem;
+  border: 1px solid var(--tab-tg-toolbar-border);
+  background: var(--tab-tg-toolbar-bg);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+}
+
+.tab-gp-attach-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+  width: 100%;
+}
+
+.tab-gp-attach-status {
+  flex: 1 1 100%;
+  font-size: 0.68rem;
+  line-height: 1.25;
+  color: var(--muted);
+}
+
+.tab-tg-edit-more-sep {
+  width: 100%;
+  height: 1px;
+  background: var(--tab-tg-toolbar-border);
+  margin: 0.1rem 0;
+}
+
+/* ── Editor (paper) ── */
+.tab-tg-editor.tab-studio-canvas-panel:not(.notation-sheet) {
+  flex: 1;
+  min-height: min(50vh, 420px);
+  max-height: none;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  background: var(--tab-tg-paper-bg);
+  padding: 0.5rem 0.25rem;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.tab-tg-editor.tab-studio-canvas-panel,
+.notation-sheet {
+  position: relative;
+}
+
+#tab-canvas-editor {
+  display: block;
+  min-height: 160px;
+  touch-action: pan-x pinch-zoom;
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--tab-tg-paper-border) 80%, transparent);
+  position: relative;
+  z-index: 1;
+  cursor: crosshair;
+}
+
+#tab-canvas-editor:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent);
+  outline-offset: 2px;
+}
+
+/* ── Status bar (TG footer) ── */
+.tab-tg-status-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-shrink: 0;
+  padding: 0.22rem 0.55rem;
+  border-top: 1px solid var(--tab-tg-toolbar-border);
+  background: var(--tab-tg-edit-bg);
+  font-family: ui-monospace, monospace;
+  font-size: 0.65rem;
+  color: var(--muted);
+  overflow: hidden;
+}
+
+.tab-tg-stat {
+  white-space: nowrap;
+}
+
+.tab-tg-stat + .tab-tg-stat {
+  border-left: 1px solid var(--border);
+  padding-left: 0.65rem;
+  margin-left: 0.05rem;
+}
+
+.tab-tg-stat--string {
+  color: var(--tab-canvas-string-label-active, var(--accent));
+  font-weight: 700;
+  min-width: 0.85rem;
+}
+
+.tab-tg-stat--dur {
+  margin-left: auto;
+  color: var(--text);
+  opacity: 0.88;
+}
+
+/* Legacy / ASCII hidden in canvas mode */
+.tab-studio--canvas .tab-legacy-toolbar,
+.tab-studio--canvas .tab-composer,
+.tab-studio--canvas #tab-preview-grid,
+.tab-studio--canvas .tab-toolbar--ascii-play {
+  display: none !important;
+}
+
+.tab-studio-legacy {
+  border: 1px dashed var(--border);
+  border-radius: 4px;
+  padding: 0.35rem 0.5rem;
+  font-size: 0.75rem;
+  color: var(--muted);
+  margin: 0.5rem 0.65rem;
+}
+
+.tab-studio-legacy > summary {
+  cursor: pointer;
+  user-select: none;
+}
+
+/* Hoja unificada: partitura + tablatura en el mismo recuadro */
+.notation-sheet.tab-tg-editor {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  background: var(--tab-tg-paper-bg);
+  padding: 0;
+}
+
+.notation-sheet-scroll {
+  flex: 1;
+  min-height: min(48vh, 480px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  background: var(--tab-tg-paper-bg);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--border) 40%, transparent);
+}
+
+.notation-sheet-inner {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  vertical-align: top;
+}
+
+.notation-sheet-stack {
+  position: relative;
+  width: 100%;
+}
+
+/* Columna por compás: tipo → letra → partitura → tab */
+.notation-measures-board {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 0.2rem 0.25rem 0.35rem;
+}
+
+.notation-sync-row {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  margin-bottom: 0.35rem;
+}
+
+.notation-sync-gutter {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0;
+  padding-top: var(--notation-measure-tab-offset, 4.5rem);
+  font-size: 0.7rem;
+  font-weight: 700;
+  font-family: ui-monospace, monospace;
+  color: color-mix(in srgb, var(--text) 75%, transparent);
+}
+
+.notation-string-label {
+  display: block;
+  box-sizing: border-box;
+  text-align: right;
+  padding-right: 0.35rem;
+  cursor: pointer;
+  user-select: none;
+}
+
+.notation-string-label.is-active {
+  color: var(--accent);
+}
+
+.notation-measure-column {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  box-sizing: border-box;
+  border-left: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  min-width: 0;
+  background: color-mix(in srgb, var(--tab-tg-paper-bg) 92%, var(--surface));
+}
+
+.notation-measure-column.is-active {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.notation-measure-column.is-section-start {
+  border-left-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+}
+
+.notation-slot-lyrics {
+  flex: 0 0 auto;
+  min-height: 2.5rem;
+  padding: 0.15rem 0.1rem;
+  background: color-mix(in srgb, var(--surface) 38%, var(--tab-tg-paper-bg));
+}
+
+.notation-slot-score {
+  flex: 0 0 auto;
+  min-height: 3rem;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--surface) 48%, var(--tab-tg-paper-bg));
+}
+
+.notation-slot-tab {
+  position: relative;
+  flex: 0 0 auto;
+  overflow: visible;
+  line-height: 0;
+}
+
+.notation-slot-tab canvas.tab-measure-canvas {
+  display: block;
+  pointer-events: none;
+  cursor: default;
+  outline: none;
+  touch-action: none;
+}
+
+.tab-measure-hitlayer {
+  position: absolute;
+  inset: 0 auto auto 0;
+  cursor: text;
+  outline: none;
+  touch-action: none;
+}
+
+.tab-string-lane {
+  position: absolute;
+  left: 0;
+  right: 0;
+  box-sizing: border-box;
+  cursor: text;
+}
+
+.tab-canvas-export-buffer {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.notation-measure-type-badge {
+  display: block;
+  flex: 0 0 auto;
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  line-height: 1.15;
+  padding: 0.2rem 0.15rem 0.1rem;
+  color: color-mix(in srgb, var(--accent) 88%, var(--text));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 45%, transparent);
+}
+
+.notation-measure-type-badge.is-empty {
+  opacity: 0.35;
+  font-weight: 500;
+}
+
+.notation-lyrics-measure-input {
+  flex: 1;
+  width: 100%;
+  min-height: 2.1rem;
+  resize: none;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.78rem;
+  line-height: 1.25;
+  padding: 0.1rem 0.15rem;
+  outline: none;
+}
+
+.notation-lyrics-measure-input:focus {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  border-radius: 2px;
+}
+
+.notation-lyrics-measure-input::placeholder {
+  opacity: 0.35;
+  font-size: 0.7rem;
+}
+
+/* Marcador legacy para activar estilos de partitura en overlay */
+.notation-score-measures-row {
+  display: none;
+}
+
+.notation-sheet--score-on .notation-score-measures-row {
+  display: none;
+}
+
+.notation-score-measure-cell svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  pointer-events: none;
+}
+
+.notation-sheet-tab {
+  position: relative;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.notation-osmd-fallback {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+  padding: 0;
+  margin: -1px;
+}
+
+.tab-tg-arrangement-strip--top {
+  flex: 1 1 12rem;
+  min-width: 8rem;
+  max-width: min(56vw, 42rem);
+  margin: 0 0.15rem;
+}
+
+#tab-canvas-view {
+  display: flex;
+  flex-direction: column;
+  min-height: min(52vh, 560px);
+}
+
+/* Tab view: más espacio al editor (estilo app dedicada) */
+body.notation-tab-active #tab-view-panel {
+  margin-top: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  padding: 0;
+}
+
+body.notation-tab-active .song-panel,
+body.notation-tab-active #bpm-ramp-panel,
+body.notation-tab-active #rec-takes-panel,
+body.notation-tab-active #backing-controls {
+  display: none !important;
+}
+
+body.notation-tab-active #notation-technical-header {
+  margin-top: 0.75rem;
+  padding-bottom: 0.5rem;
+}
+
+/* Tab studio: barra mínima (sin herramientas de ensayo genéricas) */
+body.notation-tab-active .rehearsal-header-optional {
+  display: none !important;
+}
+
+.at-controls-panel:not([hidden]) {
+  margin-bottom: 0.5rem;
+}
+
+.at-track-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+body.notation-tab-active .rehearsal-nav-songs {
+  display: none;
+}
+
+body.notation-tab-active .rehearsal-legacy-only {
+  display: none !important;
+}
+
+/* Barra de ensayo compacta */
+.rehearsal-toolbar-row {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+  width: 100%;
+}
+
+.rehearsal-toolbar-row--actions {
+  background: color-mix(in srgb, var(--surface) 72%, var(--accent) 28%);
+  border: 1px solid var(--border);
+  padding: 0.35rem 0.45rem;
+  border-radius: 8px;
+}
+
+.rehearsal-toolbar-row--tracks {
+  padding: 0.25rem 0.4rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface) 94%, var(--text) 6%);
+}
+
+/* Contraste explícito (evita btn-ghost invisible en la barra). */
+.rehearsal-toolbar .btn-ghost,
+.rehearsal-toolbar .rehearsal-toolbar-more > summary.btn {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  color: var(--text);
+  border: 1px solid color-mix(in srgb, var(--text) 18%, var(--border));
+}
+
+.rehearsal-toolbar .btn-ghost:hover,
+.rehearsal-toolbar .rehearsal-toolbar-more > summary.btn:hover {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  color: var(--text);
+}
+
+.rehearsal-toolbar .tab-tg-arr-chip {
+  color: var(--muted);
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+  border: 1px solid color-mix(in srgb, var(--text) 12%, transparent);
+  border-bottom-width: 2px;
+  border-bottom-color: transparent;
+}
+
+.rehearsal-toolbar .tab-tg-arr-chip:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 28%, var(--border));
+}
+
+.rehearsal-toolbar .tab-tg-arr-chip.is-active {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+  border-bottom-color: var(--accent);
+  font-weight: 700;
+}
+
+.rehearsal-toolbar-more-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 10rem;
+  padding: 0.35rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated, var(--surface));
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  color: var(--text);
+}
+
+.rehearsal-toolbar-more-panel .btn {
+  justify-content: flex-start;
+  width: 100%;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+
+.rehearsal-toolbar-more-panel .btn:hover {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+}
+
+.rehearsal-toolbar-flex {
+  flex: 1;
+  min-width: 0.35rem;
+}
+
+.rehearsal-bpm-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.15rem 0.5rem;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--accent) 25%, var(--border));
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  font-size: 0.65rem;
+  color: var(--text);
+}
+
+.rehearsal-bpm-chip .label-muted {
+  display: inline;
+  margin: 0;
+  color: var(--muted);
+}
+
+.rehearsal-bpm-chip input {
+  width: 3rem;
+  font-weight: 800;
+  text-align: center;
+  background: transparent;
+  border: none;
+  color: var(--accent);
+  font-size: 0.95rem;
+  padding: 0;
+}
+
+.rehearsal-measure-badge {
+  min-width: 2.2rem;
+  text-align: center;
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  border: 1px solid var(--border);
+}
+
+.rehearsal-autosave-status {
+  font-size: 0.65rem;
+  color: var(--muted);
+  white-space: nowrap;
+  padding: 0 0.35rem;
+}
+
+.tab-tg-autosave-status {
+  margin-left: auto;
+  padding-left: 0.5rem;
+  font-size: 0.62rem;
+}
+
+.rehearsal-toolbar-more {
+  position: relative;
+}
+
+.rehearsal-toolbar-more > summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.rehearsal-toolbar-more > summary::-webkit-details-marker {
+  display: none;
+}
+
+@media (max-width: 720px) {
+  .tab-studio.tab-tg-shell {
+    min-height: 58vh;
+  }
+
+  .tab-tg-edit-bar {
+    width: 2.45rem;
+    padding: 0.25rem 0.15rem;
+  }
+
+  .tab-tg-editor.tab-studio-canvas-panel {
+    min-height: 38vh;
+  }
+
+  .tab-tg-status,
+  .tab-tg-tool-text {
+    display: none;
+  }
+}
+
+@media (min-width: 900px) {
+  .tab-tg-editor.tab-studio-canvas-panel {
+    min-height: min(56vh, 480px);
+  }
+}

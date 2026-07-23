@@ -9,7 +9,7 @@ from typing import Any
 from modules.constants import MAX_TEXT_SHORT
 from modules.db import db, now_iso
 
-logger = logging.getLogger("studio-api")
+logger = logging.getLogger("riffbase-api")
 
 
 def _iso_from_unix(ts: float) -> str:

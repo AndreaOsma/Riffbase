@@ -15,7 +15,7 @@ from modules.db import db, now_iso
 from modules.transcription_history import persist_transcription_history
 from modules.validation import ensure_size
 
-logger = logging.getLogger("studio-api")
+logger = logging.getLogger("riffbase-api")
 
 ProgressCb = Callable[[int, str], None]
 

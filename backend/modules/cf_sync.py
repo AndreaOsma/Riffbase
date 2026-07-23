@@ -28,7 +28,7 @@ from modules.constants import (
     CF_ACCESS_API_TOKEN,
     CF_ACCESS_MANAGED_POLICY_NAME,
     CF_ACCESS_POLICY_APPEND_ONLY,
-    CF_ACCESS_STUDIO_DOMAIN,
+    CF_ACCESS_APP_DOMAIN,
     CF_ACCESS_USERS_URL,
 )
 
@@ -585,14 +585,14 @@ def ensure_cloudflare_access_policy_allows_email(
 
     Requires:
     - CF_ACCESS_ACCOUNT_ID + CF_ACCESS_API_TOKEN
-    - CF_ACCESS_STUDIO_DOMAIN (app domain lookup)
+    - CF_ACCESS_APP_DOMAIN (app domain lookup)
     """
     account_id = (CF_ACCESS_ACCOUNT_ID or "").strip()
     token = (CF_ACCESS_API_TOKEN or "").strip()
-    studio_domain = (CF_ACCESS_STUDIO_DOMAIN or "").strip().lower()
-    policy_name = (CF_ACCESS_MANAGED_POLICY_NAME or "studio-members-managed").strip()
+    app_domain = (CF_ACCESS_APP_DOMAIN or "").strip().lower()
+    policy_name = (CF_ACCESS_MANAGED_POLICY_NAME or "riffbase-members-managed").strip()
     e = (email or "").strip().lower()
-    if not account_id or not token or not studio_domain or "@" not in e:
+    if not account_id or not token or not app_domain or "@" not in e:
         return {"ok": False, "status": "skipped_not_configured"}
 
     def _req_json(url: str, method: str = "GET", body: dict | None = None) -> tuple[int, dict | None]:
@@ -634,12 +634,12 @@ def ensure_cloudflare_access_policy_allows_email(
     app = None
     if isinstance(apps, list):
         for row in apps:
-            if isinstance(row, dict) and str(row.get("domain") or "").strip().lower() == studio_domain:
+            if isinstance(row, dict) and str(row.get("domain") or "").strip().lower() == app_domain:
                 app = row
                 break
     app_id = str((app or {}).get("id") or "").strip()
     if not app_id:
-        return {"ok": False, "status": "app_not_found", "domain": studio_domain}
+        return {"ok": False, "status": "app_not_found", "domain": app_domain}
 
     policies_url = f"https://api.cloudflare.com/client/v4/accounts/{account_id}/access/apps/{app_id}/policies"
     stp, pol_payload = _req_json(policies_url, "GET")
@@ -710,10 +710,10 @@ def remove_email_from_cloudflare_access_policy(
         return {"ok": True, "status": "skipped_append_only_guard"}
     account_id = (CF_ACCESS_ACCOUNT_ID or "").strip()
     token = (CF_ACCESS_API_TOKEN or "").strip()
-    studio_domain = (CF_ACCESS_STUDIO_DOMAIN or "").strip().lower()
-    policy_name = (CF_ACCESS_MANAGED_POLICY_NAME or "studio-members-managed").strip()
+    app_domain = (CF_ACCESS_APP_DOMAIN or "").strip().lower()
+    policy_name = (CF_ACCESS_MANAGED_POLICY_NAME or "riffbase-members-managed").strip()
     e = (email or "").strip().lower()
-    if not account_id or not token or not studio_domain or "@" not in e:
+    if not account_id or not token or not app_domain or "@" not in e:
         return {"ok": False, "status": "skipped_not_configured"}
 
     def _req_json(url: str, method: str = "GET", body: dict | None = None) -> tuple[int, dict | None]:
@@ -755,12 +755,12 @@ def remove_email_from_cloudflare_access_policy(
     app = None
     if isinstance(apps, list):
         for row in apps:
-            if isinstance(row, dict) and str(row.get("domain") or "").strip().lower() == studio_domain:
+            if isinstance(row, dict) and str(row.get("domain") or "").strip().lower() == app_domain:
                 app = row
                 break
     app_id = str((app or {}).get("id") or "").strip()
     if not app_id:
-        return {"ok": False, "status": "app_not_found", "domain": studio_domain}
+        return {"ok": False, "status": "app_not_found", "domain": app_domain}
 
     policies_url = f"https://api.cloudflare.com/client/v4/accounts/{account_id}/access/apps/{app_id}/policies"
     stp, pol_payload = _req_json(policies_url, "GET")
