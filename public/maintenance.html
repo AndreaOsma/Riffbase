@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="robots" content="noindex" />
+    <title>Studio — Mantenimiento</title>
+    <meta name="theme-color" content="#0a0f1a" />
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #0a0f1a;
+        --surface: rgba(22, 28, 42, 0.92);
+        --text: #f4f4f5;
+        --muted: #a1a1aa;
+        --accent: #b22a4f;
+        --border: rgba(255, 255, 255, 0.12);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100dvh;
+        font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        background: radial-gradient(120% 80% at 50% -10%, rgba(178, 42, 79, 0.18), transparent 55%), var(--bg);
+        color: var(--text);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right))
+          max(1rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+      }
+      .card {
+        width: min(28rem, 100%);
+        text-align: center;
+        padding: 1.75rem 1.5rem;
+        border: 1px solid var(--border);
+        border-radius: 18px;
+        background: var(--surface);
+        backdrop-filter: blur(14px);
+        box-shadow: 0 18px 48px rgba(0, 0, 0, 0.35);
+      }
+      .icon {
+        font-size: 2.5rem;
+        margin-bottom: 0.5rem;
+      }
+      .eyebrow {
+        margin: 0 0 0.35rem;
+        font-size: 0.72rem;
+        font-weight: 700;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+      h1 {
+        margin: 0 0 0.65rem;
+        font-size: 1.5rem;
+        line-height: 1.15;
+      }
+      p {
+        margin: 0 0 0.75rem;
+        line-height: 1.5;
+        color: var(--muted);
+        font-size: 0.95rem;
+      }
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.55rem;
+        justify-content: center;
+        margin-top: 1rem;
+      }
+      button,
+      a.btn {
+        appearance: none;
+        border: 1px solid transparent;
+        border-radius: 10px;
+        padding: 0.65rem 1.1rem;
+        font: inherit;
+        font-size: 0.9rem;
+        font-weight: 600;
+        cursor: pointer;
+        text-decoration: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 2.75rem;
+        min-width: 8.5rem;
+      }
+      .primary {
+        background: var(--accent);
+        color: #fff;
+      }
+      .ghost {
+        background: transparent;
+        border-color: var(--border);
+        color: var(--text);
+      }
+      .code {
+        font-size: 0.82rem;
+        font-weight: 600;
+        color: #f0a8bc;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card" role="main">
+      <div class="icon" aria-hidden="true">🛠️</div>
+      <p class="eyebrow">Riffbase Studio</p>
+      <h1 id="title">Volvemos en un momento</h1>
+      <p id="body">
+        El estudio está en mantenimiento o actualizándose. Prueba de nuevo en unos segundos.
+      </p>
+      <p class="code" id="status" hidden></p>
+      <div class="actions">
+        <button type="button" class="primary" id="retry">Reintentar</button>
+        <a class="ghost btn" href="/" id="home">Ir al inicio</a>
+      </div>
+    </main>
+    <script>
+      (function () {
+        var params = new URLSearchParams(location.search);
+        var code = params.get("code") || "";
+        if (code === "404") {
+          document.getElementById("title").textContent = "Página no encontrada";
+          document.getElementById("body").textContent =
+            "Esta ruta no existe en el estudio. Vuelve al inicio o usa el menú.";
+          document.querySelector(".icon").textContent = "🧭";
+        } else if (code) {
+          var status = document.getElementById("status");
+          status.hidden = false;
+          status.textContent = "Código " + code;
+        }
+        document.getElementById("retry").addEventListener("click", function () {
+          location.reload();
+        });
+        var auto = window.setInterval(function () {
+          if (document.visibilityState !== "visible") return;
+          fetch(location.origin + "/api/health", { method: "GET", cache: "no-store" })
+            .then(function (r) {
+              if (r.ok) location.replace("/");
+            })
+            .catch(function () {});
+        }, 12000);
+        window.addEventListener("pagehide", function () {
+          window.clearInterval(auto);
+        });
+      })();
+    </script>
+  </body>
+</html>

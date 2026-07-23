@@ -1,0 +1,17 @@
+# Heavy stack for audio -> MusicXML (Basic Pitch + ONNX, no full TensorFlow).
+# Install after base requirements, then:
+#   pip install --no-deps basic-pitch==0.4.0
+# (see Dockerfile; avoids pulling tensorflow on Linux/Python 3.12.)
+
+onnxruntime>=1.16,<2
+numpy>=1.23
+scipy>=1.11
+librosa>=0.10
+soundfile>=0.12
+resampy>=0.4.3,<0.5
+pretty-midi>=0.2.9
+scikit-learn
+music21>=9.3
+mir-eval>=0.6
+typing-extensions
+setuptools>=68,<81

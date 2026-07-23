@@ -1,0 +1,452 @@
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 0.75rem;
+  margin-bottom: 1rem;
+  overflow: auto;
+}
+
+.panel.panel-collapsed {
+  padding-bottom: 0.45rem;
+}
+
+.panel.panel-collapsed > div:first-child {
+  margin-bottom: 0 !important;
+}
+
+details.panel.panel-collapsible {
+  padding: 0;
+  overflow: visible;
+}
+
+details.panel.panel-collapsible > summary {
+  cursor: pointer;
+  list-style-position: outside;
+  padding: 0.75rem 1rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--muted);
+  border-radius: 12px;
+}
+
+details.panel.panel-collapsible > summary:hover {
+  color: var(--text);
+}
+
+details.panel.panel-collapsible[open] > summary {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 12px 12px 0 0;
+  color: var(--text);
+}
+
+details.panel.panel-collapsible > .panel-body {
+  padding: 0.75rem;
+}
+
+.panel h2 {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+  margin: 0 0 0.6rem;
+  font-weight: 600;
+}
+
+.score-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.45rem;
+}
+
+.score-head h2 {
+  margin: 0;
+}
+
+.score-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.score-toolbar-label {
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  margin-right: 0.15rem;
+}
+
+.score-toolbar-sep {
+  display: inline-block;
+  width: 1px;
+  height: 1.1rem;
+  background: var(--border);
+  margin: 0 0.25rem;
+}
+
+.btn-compact {
+  min-width: 2rem;
+  padding: 0.32rem 0.45rem !important;
+  font-size: 0.8rem !important;
+}
+
+.zoom-label {
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  min-width: 2.5rem;
+  text-align: center;
+}
+
+.score-hint {
+  margin: 0 0 0.65rem;
+  font-size: 0.84rem;
+  color: var(--muted);
+  line-height: 1.55;
+}
+
+.marker-list {
+  display: grid;
+  gap: 0.38rem;
+}
+
+.marker-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+
+.editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+details.panel.advanced-xml {
+  padding: 0;
+  overflow: visible;
+}
+
+details.panel.advanced-xml > summary {
+  cursor: pointer;
+  list-style-position: outside;
+  padding: 0.75rem 1rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--muted);
+  border-radius: 12px;
+}
+
+details.panel.advanced-xml > summary:hover {
+  color: var(--text);
+}
+
+details.panel.advanced-xml[open] > summary {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 12px 12px 0 0;
+  color: var(--text);
+}
+
+details.panel.advanced-xml .advanced-hint {
+  margin: 0;
+  padding: 0.65rem 1rem 0;
+  font-size: 0.78rem;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+details.panel.advanced-xml .editor-actions {
+  padding: 0 1rem;
+}
+
+details.panel.advanced-xml .editor-xml {
+  margin: 0.5rem 1rem 0.85rem;
+  width: calc(100% - 2rem);
+  min-height: 200px;
+}
+
+.editor-xml {
+  width: 100%;
+  min-height: 240px;
+  resize: vertical;
+  padding: 0.65rem 0.75rem;
+  font-family: ui-monospace, "Cascadia Code", "SF Mono", Menlo, monospace;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: #e8e0ef;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+body[data-theme="light"] .editor-xml {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  color: #2b1718;
+}
+
+.editor-xml:focus {
+  outline: none;
+  border-color: rgba(142, 31, 61, 0.45);
+}
+
+#osmd-container {
+  min-height: 240px;
+  background: color-mix(in srgb, var(--surface) 40%, var(--bg));
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: auto;
+  padding: 0.6rem 0.5rem;
+}
+body[data-theme="light"] #osmd-container {
+  background: color-mix(in srgb, #ffffff 90%, var(--surface));
+  border-color: var(--border);
+}
+
+#osmd-container svg {
+  display: block;
+  margin: 0 auto;
+  max-width: 100%;
+  height: auto;
+}
+
+/* Better contrast for rehearsal metadata and controls. */
+.score-toolbar-label,
+.zoom-label,
+.transport .time,
+.transport-dock .dock-meta {
+  color: rgba(255, 240, 232, 0.96);
+}
+body[data-theme="light"] .score-toolbar-label,
+body[data-theme="light"] .zoom-label,
+body[data-theme="light"] .transport .time,
+body[data-theme="light"] .transport-dock .dock-meta {
+  color: rgba(43, 23, 24, 0.9);
+}
+
+body.live-mode .topbar,
+body.live-mode #menu-overlay,
+body.live-mode #menu-panel,
+body.live-mode .song-panel,
+body.live-mode .advanced-xml,
+body.live-mode .audio-panel,
+body.live-mode .context-menu,
+body.live-mode .score-hint {
+  display: none !important;
+}
+
+body.live-mode .toolbar {
+  position: sticky;
+  top: 0.4rem;
+  z-index: 50;
+}
+
+body.live-mode #app {
+  max-width: min(1400px, 100%);
+  padding-bottom: 1rem;
+}
+
+body.live-mode .score-panel {
+  min-height: calc(100vh - 6.5rem);
+}
+
+/* Focused practice mode: hides everything except notation + transport */
+body.practice-mode .topbar,
+body.practice-mode #menu-overlay,
+body.practice-mode #menu-panel,
+body.practice-mode .song-panel,
+body.practice-mode #score-context-panel,
+body.practice-mode .tab-composer,
+body.practice-mode .tab-chord-area,
+body.practice-mode #tab-keyboard-visual,
+body.practice-mode .tab-advanced-settings,
+body.practice-mode #chord-panel,
+body.practice-mode #tuner-panel,
+body.practice-mode #scale-panel,
+body.practice-mode #bpm-ramp-panel,
+body.practice-mode #rec-takes-panel {
+  display: none !important;
+}
+
+body.practice-mode .toolbar {
+  position: sticky;
+  top: 0.4rem;
+  z-index: 50;
+}
+
+body.practice-mode #app {
+  max-width: 100%;
+  padding-bottom: 1rem;
+}
+
+body.practice-mode .score-panel,
+body.practice-mode #tab-view-panel {
+  min-height: calc(100vh - 7rem);
+}
+
+/* Mobile perform mode: read/play without TAB editor chrome */
+html.touch-viewport body.score-perform-mode .song-panel,
+html.touch-viewport body.score-perform-mode .tab-toolbar,
+html.touch-viewport body.score-perform-mode .tab-composer,
+html.touch-viewport body.score-perform-mode .tab-advanced-settings,
+html.touch-viewport body.score-perform-mode #tab-keyboard-visual,
+html.touch-viewport body.score-perform-mode .tab-dur-btn,
+html.touch-viewport body.score-perform-mode #btn-tab-add-measure,
+html.touch-viewport body.score-perform-mode #btn-tab-del-measure,
+html.touch-viewport body.score-perform-mode #btn-tab-dup-measure,
+html.touch-viewport body.score-perform-mode #btn-tab-canvas-export-png,
+html.touch-viewport body.score-perform-mode #btn-tab-to-score,
+html.touch-viewport body.score-perform-mode #btn-score-to-tab,
+html.touch-viewport body.score-perform-mode #btn-save-score,
+html.touch-viewport body.score-perform-mode #btn-arrangement-new,
+html.touch-viewport body.score-perform-mode #btn-track-new {
+  display: none !important;
+}
+
+html.touch-viewport body.score-perform-mode .transport-toolbar {
+  position: sticky;
+  top: calc(2.85rem + env(safe-area-inset-top, 0px));
+  z-index: 12;
+}
+
+/* Chord notation styles */
+.lyric-syllable {
+  display: inline-block;
+  position: relative;
+  vertical-align: bottom;
+  padding-top: 1.4em;
+}
+
+.lyric-chord {
+  position: absolute;
+  top: 0;
+  left: 0;
+  font-size: 0.65em;
+  font-weight: 700;
+  color: var(--accent);
+  white-space: nowrap;
+  line-height: 1.2;
+}
+
+.lyric-breath {
+  font-size: 0.75em;
+  margin: 0 0.1em;
+  vertical-align: middle;
+}
+
+.lyric-section {
+  margin-bottom: 1.4rem;
+}
+
+.lyric-section-head {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  margin-bottom: 0.5rem;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.lyric-voice-pill {
+  font-size: 0.6rem;
+  padding: 0.1rem 0.4rem;
+  border-radius: 99px;
+  font-weight: 600;
+  background: rgba(var(--accent-rgb), 0.15);
+  color: var(--accent);
+}
+
+.lyric-repeat-badge {
+  font-size: 0.6rem;
+  padding: 0.1rem 0.35rem;
+  border-radius: 4px;
+  background: var(--border);
+  color: var(--muted);
+}
+
+.lyric-vocal-notes {
+  font-size: 0.72rem;
+  color: var(--muted);
+  font-style: italic;
+  margin-bottom: 0.4rem;
+  padding: 0.3rem 0.6rem;
+  border-left: 2px solid var(--border);
+}
+
+.lyrics-text {
+  line-height: 2.2;
+}
+
+.pdf-print-header {
+  display: none;
+}
+
+@media print {
+  body.print-score {
+    background: #fff !important;
+    color: #000 !important;
+  }
+  body.print-score #app {
+    max-width: 100%;
+    padding: 0;
+    margin: 0;
+  }
+  body.print-score .topbar,
+  body.print-score #menu-overlay,
+  body.print-score #menu-panel,
+  body.print-score header,
+  body.print-score .song-panel,
+  body.print-score .toolbar,
+  body.print-score .advanced-xml,
+  body.print-score .audio-panel,
+  body.print-score .transport-dock,
+  body.print-score #shortcuts-help,
+  body.print-score .context-menu,
+  body.print-score .toast-stack,
+  body.print-score .error,
+  body.print-score .score-toolbar {
+    display: none !important;
+  }
+  body.print-score .score-head {
+    display: none !important;
+  }
+  body.print-score .pdf-print-header {
+    display: block !important;
+    margin: 0 0 10mm 0;
+    padding: 0 0 4mm 0;
+    border-bottom: 1px solid #111;
+    color: #000 !important;
+  }
+  body.print-score .pdf-print-title {
+    font-size: 14pt;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+  body.print-score .pdf-print-meta {
+    font-size: 9.5pt;
+    margin-top: 2mm;
+    opacity: 0.92;
+  }
+  body.print-score .score-panel {
+    border: 0;
+    background: transparent;
+    padding: 0;
+    margin: 0;
+    overflow: visible;
+  }
+  body.print-score #osmd-container {
+    background: #fff !important;
+    border-radius: 0;
+    overflow: visible;
+  }
+}

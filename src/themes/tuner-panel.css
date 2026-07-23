@@ -1,0 +1,327 @@
+.tuner-root {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.tuner-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.5rem 0.75rem;
+}
+
+.tuner-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  font-size: 0.72rem;
+}
+
+.tuner-field__label {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.tuner-field__suffix {
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
+.tuner-ref-input {
+  width: 58px;
+}
+
+.tuner-signal-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.68rem;
+  color: var(--muted);
+}
+
+.tuner-signal-label {
+  flex-shrink: 0;
+  font-weight: 600;
+}
+
+.tuner-signal-meter {
+  flex: 1;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.tuner-signal-meter__fill {
+  height: 100%;
+  width: 0%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.08s ease-out, background 0.15s ease;
+}
+
+.tuner-signal-meter__fill.is-hot {
+  background: #22c55e;
+}
+
+.tuner-status-badge {
+  align-self: center;
+  padding: 0.25rem 0.75rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.tuner-status-badge.is-in-tune {
+  background: color-mix(in srgb, #22c55e 22%, transparent);
+  color: #4ade80;
+  border: 1px solid color-mix(in srgb, #22c55e 45%, transparent);
+  animation: tuner-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes tuner-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.75;
+  }
+}
+
+.tuner-display-row {
+  display: flex;
+  align-items: center;
+  gap: 1.2rem;
+  flex-wrap: wrap;
+}
+
+.tuner-note-block {
+  text-align: center;
+  min-width: 5rem;
+}
+
+.tuner-direction {
+  font-size: 1.5rem;
+  line-height: 1;
+  min-height: 1.5rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.tuner-direction.is-sharp {
+  color: #ffb300;
+}
+
+.tuner-direction.is-flat {
+  color: #60a5fa;
+}
+
+.tuner-note-display {
+  font-size: 3.5rem;
+  font-weight: 800;
+  color: var(--accent);
+  min-width: 4.5rem;
+  text-align: center;
+  line-height: 1;
+  font-family: ui-monospace, "Cascadia Code", "SF Mono", Menlo, monospace;
+  transition: color 0.15s ease, text-shadow 0.15s ease;
+}
+
+.tuner-note-display.is-in-tune {
+  color: #22c55e;
+  text-shadow: 0 0 24px color-mix(in srgb, #22c55e 45%, transparent);
+}
+
+.tuner-note-display.is-holding {
+  opacity: 0.88;
+}
+
+.tuner-gauge.is-holding .tuner-gauge__needle {
+  opacity: 0.75;
+}
+
+.tuner-root[data-tuner-variant="overlay"] .tuner-note-display {
+  font-size: clamp(3.5rem, 12vw, 6.5rem);
+}
+
+.tuner-note-sub {
+  font-size: 0.78rem;
+  color: var(--muted);
+  text-align: center;
+  min-height: 1.2em;
+  margin-top: 0.2rem;
+  max-width: 14rem;
+}
+
+.tuner-gauge {
+  flex: 1;
+  min-width: 180px;
+}
+
+.tuner-gauge.is-in-tune .tuner-gauge__track {
+  border-color: color-mix(in srgb, #22c55e 50%, var(--border));
+}
+
+.tuner-gauge__track {
+  position: relative;
+  width: 100%;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--border);
+  border: 1px solid var(--border-strong, var(--border));
+  overflow: hidden;
+}
+
+.tuner-gauge__track::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: color-mix(in srgb, var(--text) 35%, transparent);
+  transform: translateX(-50%);
+  z-index: 2;
+}
+
+.tuner-gauge__fill {
+  position: absolute;
+  inset: 0;
+  opacity: 0.85;
+  pointer-events: none;
+}
+
+.tuner-gauge__needle {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 10px;
+  margin-left: -5px;
+  border-radius: 4px;
+  background: var(--accent);
+  left: 50%;
+  z-index: 3;
+  transition: left 0.07s ease-out, background 0.12s ease;
+  box-shadow: 0 0 8px rgba(0, 0, 0, 0.35);
+}
+
+.tuner-meter-scale {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.65rem;
+  color: var(--muted);
+  margin-top: 0.35rem;
+}
+
+.tuner-cents-readout {
+  font-size: 1.1rem;
+  font-weight: 700;
+  text-align: center;
+  margin-top: 0.25rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.tuner-root[data-tuner-variant="overlay"] .tuner-cents-readout {
+  font-size: 1.45rem;
+}
+
+.tuner-pitch-readout {
+  font-size: 0.72rem;
+  color: var(--muted);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.tuner-chord-readout {
+  font-size: 0.88rem;
+  color: var(--accent);
+  font-weight: 600;
+  text-align: center;
+  min-height: 1.1rem;
+}
+
+.tuner-chromatic-ring {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 0.2rem;
+}
+
+.tuner-chromatic-cell {
+  text-align: center;
+  padding: 0.35rem 0.1rem;
+  border-radius: 6px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  font-family: ui-monospace, monospace;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  background: var(--chrome-subtle, rgba(255, 255, 255, 0.04));
+}
+
+.tuner-chromatic-cell.is-active {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+}
+
+.tuner-strings-ladder {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  justify-content: center;
+}
+
+.tuner-string-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.4rem;
+  padding: 0.32rem 0.6rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--chrome-subtle, rgba(255, 255, 255, 0.06));
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+  font-family: ui-monospace, monospace;
+  cursor: pointer;
+}
+
+.tuner-string-pill:hover {
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  color: var(--text);
+}
+
+.tuner-string-pill.is-active {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: var(--text);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+#tuner-overlay.tuner-overlay-shell {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+  background: rgba(9, 9, 11, 0.96);
+  color: #f4f4f5;
+  --text: #f4f4f5;
+  --muted: #a1a1aa;
+  --accent: #f43f5e;
+  --border: rgba(255, 255, 255, 0.14);
+}
+
+#tuner-overlay .tuner-toolbar .input-compact,
+#tuner-overlay .tuner-toolbar select {
+  background: #27272a;
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #f4f4f5;
+}

@@ -1,0 +1,8 @@
+"""Example branding settings for riffbase."""
+
+# Copy this file to `branding.py` and customize values.
+
+APP_TITLE = "Studio Partituras"
+APP_SUBTITLE = "Band"
+PRIMARY_COLOR = "#e11d48"
+ACCENT_COLOR = "#be123c"

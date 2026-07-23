@@ -1,0 +1,58 @@
+/* Riffbase defaults — overridden by Ajustes (theme_preset / theme_custom) at runtime. */
+:root {
+  --bg: #0a0f1a;
+  --surface: rgba(15, 23, 42, 0.88);
+  --border: rgba(148, 163, 184, 0.28);
+  --text: #f1f5f9;
+  --muted: rgba(203, 213, 225, 0.85);
+  --accent: #e11d48;
+  --accent-dim: #be123c;
+  --accent-rgb: 225, 29, 72;
+  --accent-soft: rgba(225, 29, 72, 0.12);
+  --focus-ring: rgba(225, 29, 72, 0.35);
+  --wave: #4c0519;
+
+  /* Tab studio — aligned with Riffbase surface/accent tokens */
+  --tab-tg-toolbar-bg: var(--surface);
+  --tab-tg-toolbar-border: var(--border);
+  --tab-tg-edit-bg: color-mix(in srgb, var(--surface) 72%, var(--bg));
+  --tab-tg-paper-bg: color-mix(in srgb, var(--bg) 55%, var(--surface));
+  --tab-tg-paper-border: var(--border);
+  --tab-tg-row-active: rgba(var(--accent-rgb), 0.2);
+  --tab-tg-row-active-border: var(--accent);
+
+  --tab-studio-bar-bg: var(--surface);
+  --tab-studio-bar-sticky-bg: var(--surface);
+  --tab-studio-panel-bg: var(--tab-tg-paper-bg);
+  --tab-studio-group-bg: var(--tab-tg-edit-bg);
+  --tab-studio-group-divider: var(--border);
+
+  --tab-canvas-measure-bg: transparent;
+  --tab-canvas-measure-alt: rgba(var(--accent-rgb), 0.04);
+  --tab-canvas-measure-active: rgba(var(--accent-rgb), 0.1);
+  --tab-canvas-string-gutter: color-mix(in srgb, var(--surface) 70%, var(--tab-tg-paper-bg));
+
+  --tab-canvas-string-label: var(--muted);
+  --tab-canvas-string-label-active: var(--accent);
+  --tab-canvas-string-line: color-mix(in srgb, var(--border) 85%, transparent);
+  --tab-canvas-measure-bar: color-mix(in srgb, var(--text) 55%, transparent);
+  --tab-canvas-measure-bar-end: color-mix(in srgb, var(--muted) 70%, transparent);
+  --tab-canvas-measure-num: var(--muted);
+  --tab-canvas-time-sig: var(--accent);
+  --tab-canvas-dur: color-mix(in srgb, var(--muted) 90%, transparent);
+  --tab-canvas-dur-active: var(--accent);
+  --tab-canvas-rest: var(--muted);
+  --tab-canvas-fret: var(--text);
+  --tab-canvas-fret-active: var(--accent);
+  --tab-canvas-fret-mask: var(--tab-tg-paper-bg);
+  --tab-canvas-cursor-col: rgba(var(--accent-rgb), 0.14);
+  --tab-canvas-cursor-row: rgba(var(--accent-rgb), 0.32);
+  --tab-canvas-cursor-border: color-mix(in srgb, var(--accent) 88%, white);
+  --tab-canvas-beat-hover: rgba(var(--accent-rgb), 0.07);
+  --tab-canvas-playback: color-mix(in srgb, #34d399 28%, transparent);
+  --tab-canvas-selection: rgba(var(--accent-rgb), 0.16);
+  --tab-canvas-pending: #facc15;
+  --tab-canvas-artic: #86efac;
+  --tab-canvas-palm-mute: #c4b5fd;
+  --tab-canvas-chord-label: #38bdf8;
+}

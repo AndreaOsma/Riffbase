@@ -1,0 +1,62 @@
+# Self-hosted stack: single all-in-one image (SPA + API + SQLite).
+# From this directory:
+#
+#   cp .env.example .env   # optional: set RIFFBASE_HTTP_PORT, VITE_*, RIFFBASE_BAND_NAME
+#   docker compose up -d --build
+#
+# Open http://127.0.0.1:${RIFFBASE_HTTP_PORT:-8080}/ (see .env.example).
+
+services:
+  riffbase:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE: /api
+        VITE_PUBLIC_BASE: /
+        VITE_APP_RUNTIME: selfhosted
+        VITE_APP_TITLE: ${VITE_APP_TITLE:-Riffbase}
+        VITE_BRAND_TITLE: ${VITE_BRAND_TITLE:-}
+        VITE_BAND_NAME: ${VITE_BAND_NAME:-Band}
+        VITE_STORAGE_PREFIX: ${VITE_STORAGE_PREFIX:-riffbase}
+        VITE_SHOW_LANGUAGE_SELECTOR: ${VITE_SHOW_LANGUAGE_SELECTOR:-true}
+        VITE_BILLING_ENABLED: "false"
+        VITE_SAAS_PORTAL_ENABLED: "false"
+        VITE_MULTITENANCY_ENABLED: "false"
+        VITE_LOCALE_FIXED: ${VITE_LOCALE_FIXED:-}
+    image: ${RIFFBASE_IMAGE:-riffbase:local}
+    ports:
+      - "${RIFFBASE_HTTP_PORT:-8080}:8080"
+    environment:
+      RIFFBASE_DB_PATH: /data/riffbase.db
+      RIFFBASE_STATIC_DIR: /app/static
+      APP_RUNTIME: selfhosted
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      RIFFBASE_BAND_NAME: ${RIFFBASE_BAND_NAME:-Band}
+      RIFFBASE_BAND_SKIN: ${RIFFBASE_BAND_SKIN:-}
+      # Plain HTTP on localhost — browsers drop Secure session cookies otherwise.
+      RIFFBASE_INSECURE_COOKIES: ${RIFFBASE_INSECURE_COOKIES:-1}
+      # Cloudflare Account API (list/create Access directory users). Optional.
+      # Must match .env; see .env.example. This is not the end-user’s browser session.
+      CF_ACCESS_ACCOUNT_ID: ${CF_ACCESS_ACCOUNT_ID:-}
+      CF_ACCESS_API_TOKEN: ${CF_ACCESS_API_TOKEN:-}
+      CF_ACCESS_USERS_URL: ${CF_ACCESS_USERS_URL:-}
+      CF_ACCESS_HEALTH_PROBE: ${CF_ACCESS_HEALTH_PROBE:-0}
+    volumes:
+      - riffbase_data:/data
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request,sys;sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=3).getcode()==200 else 1)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 25s
+
+volumes:
+  riffbase_data:

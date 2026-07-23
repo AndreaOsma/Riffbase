@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<!-- Vite SPA shell: mounts #app and loads the Studio TypeScript entry (src/main.ts). -->
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <!-- Optional: server-issued write token for saving MusicXML (injected by host page, not secrets). -->
+    <meta name="app-write-token" content="" />
+    <title>Studio — Partituras</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Riffbase" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" content="#0a0f1a" />
+    <meta name="color-scheme" content="dark" />
+    <style>
+      #app.boot-pending {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 40vh;
+        color: rgba(255, 240, 232, 0.75);
+        font: 600 0.9rem system-ui, sans-serif;
+        letter-spacing: 0.04em;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app" class="boot-pending" aria-live="polite">Studio</div>
+    <script type="module" src="/src/main.ts"></script>
+    <script>
+      window.setTimeout(function () {
+        if (window.__studioMounted) return;
+        var el = document.getElementById("app");
+        if (!el || el.dataset.bootFail) return;
+        el.dataset.bootFail = "1";
+        el.classList.remove("boot-pending");
+        el.innerHTML =
+          '<section class="panel" style="max-width:32rem;margin:2rem auto;padding:1.2rem;">' +
+          "<h1 style=\"margin-top:0;\">No se pudo cargar el estudio</h1>" +
+          '<p style="color:var(--muted);">Recarga la página. Si sigue igual, cierra la pestaña y vuelve a abrir el enlace.</p>' +
+          '<button type="button" class="btn btn-primary" onclick="location.reload()">Recargar</button></section>';
+      }, 20000);
+    </script>
+  </body>
+</html>

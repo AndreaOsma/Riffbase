@@ -1,0 +1,57 @@
+/* Light mode tokens — bands customize via Ajustes (theme_custom). */
+body[data-theme="light"] {
+  --bg: #f8fafc;
+  --surface: rgba(255, 255, 255, 0.92);
+  --border: rgba(15, 23, 42, 0.14);
+  --text: #0f172a;
+  --muted: rgba(51, 65, 85, 0.88);
+  --accent: #be123c;
+  --accent-dim: #9f1239;
+  --accent-rgb: 190, 18, 60;
+  --accent-soft: rgba(190, 18, 60, 0.08);
+  --focus-ring: rgba(190, 18, 60, 0.22);
+  --wave: #fecdd3;
+
+  --tab-tg-toolbar-bg: var(--surface);
+  --tab-tg-toolbar-border: var(--border);
+  --tab-tg-edit-bg: color-mix(in srgb, var(--surface) 88%, var(--bg));
+  --tab-tg-paper-bg: color-mix(in srgb, #ffffff 92%, var(--surface));
+  --tab-tg-paper-border: var(--border);
+  --tab-tg-row-active: rgba(var(--accent-rgb), 0.12);
+  --tab-tg-row-active-border: var(--accent);
+
+  --tab-studio-bar-bg: var(--surface);
+  --tab-studio-bar-sticky-bg: var(--surface);
+  --tab-studio-panel-bg: var(--tab-tg-paper-bg);
+  --tab-studio-group-bg: var(--tab-tg-edit-bg);
+  --tab-studio-group-divider: var(--border);
+
+  --tab-canvas-measure-bg: transparent;
+  --tab-canvas-measure-alt: rgba(var(--accent-rgb), 0.05);
+  --tab-canvas-measure-active: rgba(var(--accent-rgb), 0.08);
+  --tab-canvas-string-gutter: color-mix(in srgb, var(--surface) 80%, var(--tab-tg-paper-bg));
+
+  --tab-canvas-string-label: var(--muted);
+  --tab-canvas-string-label-active: var(--accent);
+  --tab-canvas-string-line: color-mix(in srgb, var(--border) 90%, transparent);
+  --tab-canvas-measure-bar: color-mix(in srgb, var(--text) 40%, transparent);
+  --tab-canvas-measure-bar-end: color-mix(in srgb, var(--muted) 65%, transparent);
+  --tab-canvas-measure-num: var(--muted);
+  --tab-canvas-time-sig: var(--accent-dim);
+  --tab-canvas-dur: color-mix(in srgb, var(--muted) 85%, transparent);
+  --tab-canvas-dur-active: var(--accent);
+  --tab-canvas-rest: var(--muted);
+  --tab-canvas-fret: var(--text);
+  --tab-canvas-fret-active: var(--accent);
+  --tab-canvas-fret-mask: var(--tab-tg-paper-bg);
+  --tab-canvas-cursor-col: rgba(var(--accent-rgb), 0.1);
+  --tab-canvas-cursor-row: rgba(var(--accent-rgb), 0.22);
+  --tab-canvas-cursor-border: var(--accent);
+  --tab-canvas-beat-hover: rgba(var(--accent-rgb), 0.09);
+  --tab-canvas-playback: color-mix(in srgb, #10b981 20%, transparent);
+  --tab-canvas-selection: rgba(var(--accent-rgb), 0.12);
+  --tab-canvas-pending: #b45309;
+  --tab-canvas-artic: #15803d;
+  --tab-canvas-palm-mute: #6d28d9;
+  --tab-canvas-chord-label: var(--accent-dim);
+}
