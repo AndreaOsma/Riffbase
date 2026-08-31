@@ -11,7 +11,7 @@ soundfile>=0.12
 resampy>=0.4.3,<0.5
 pretty-midi>=0.2.9
 scikit-learn
-music21>=9.3
+music21>=10.5.0
 mir-eval>=0.6
 typing-extensions
 setuptools>=68,<81
