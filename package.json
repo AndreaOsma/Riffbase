@@ -33,7 +33,7 @@
     "@capacitor/ios": "^8.3.1",
     "@coderline/alphatab": "^1.8.3",
     "opensheetmusicdisplay": "^1.9.0",
-    "wavesurfer.js": "^7.8.6"
+    "wavesurfer.js": "^7.12.11"
   },
   "devDependencies": {
     "typescript": "~5.7.0",
