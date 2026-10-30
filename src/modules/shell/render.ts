@@ -12,6 +12,8 @@ import {
   removeTopbarLocaleSelector,
 } from "./topbar";
 import { initBandSwitcher, initProfileLink } from "./profile";
+import { initFeedbackWidget } from "./feedback-widget";
+import { startHealthWatch } from "../../utils/health-watch";
 
 export const renderShell = (
   container: HTMLElement,
@@ -33,6 +35,8 @@ export const renderShell = (
     bindAppearanceToggle(container);
     void initProfileLink();
     void initBandSwitcher();
+    initFeedbackWidget();
+    startHealthWatch();
     mainContent = document.getElementById("main-content");
   }
 

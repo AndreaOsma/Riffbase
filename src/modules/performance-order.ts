@@ -2,6 +2,7 @@ import { fetchJson } from "../utils/http";
 import { t } from "../i18n";
 import type { SongRow } from "./songs/types";
 import type { LyricsSection } from "../types/api";
+import { icon } from "../utils/icons";
 
 const API_SONGS = "/api/songs";
 const STORAGE_KEY = "riffbase:setlists";
@@ -61,7 +62,7 @@ export async function mountPerformanceOrderPage(cont: HTMLElement): Promise<void
         <button id="btn-perf-save" class="btn btn-primary btn-compact">${t("perfOrderSave")}</button>
         <select id="perf-setlist-select" class="input-compact" style="font-size:0.82rem;"></select>
         <button id="btn-perf-load" class="btn btn-ghost btn-compact">Cargar</button>
-        <button id="btn-perf-delete" class="btn btn-ghost btn-compact" style="color:var(--error,#f44336);">🗑</button>
+        <button id="btn-perf-delete" class="btn btn-ghost btn-compact" style="color:var(--error,#f44336);" aria-label="${t("genericDelete")}">${icon("trash", { size: 16 })}</button>
       </div>
       <div style="display:flex; gap:1rem; align-items:flex-start;">
         <div id="perf-song-picker" style="flex:0 0 220px; background:rgba(0,0,0,0.15); border-radius:8px; padding:0.6rem; max-height:60vh; overflow-y:auto;">
@@ -79,7 +80,7 @@ export async function mountPerformanceOrderPage(cont: HTMLElement): Promise<void
 
   let songs: SongRow[] = [];
   try {
-    songs = await fetchJson<SongRow[]>(API_SONGS, { credentials: "same-origin" });
+    songs = await fetchJson<SongRow[]>(API_SONGS, { credentials: "include" });
   } catch { /* no songs */ }
 
   const loadingEl = cont.querySelector<HTMLElement>("#perf-loading");
@@ -125,7 +126,7 @@ export async function mountPerformanceOrderPage(cont: HTMLElement): Promise<void
           <div style="display:flex; gap:0.3rem;">
             <button class="btn btn-ghost btn-compact perf-move-up" data-entry="${i}" style="font-size:0.7rem;" ${i === 0 ? "disabled" : ""}>↑</button>
             <button class="btn btn-ghost btn-compact perf-move-down" data-entry="${i}" style="font-size:0.7rem;" ${i === currentEntries.length - 1 ? "disabled" : ""}>↓</button>
-            <button class="btn btn-ghost btn-compact perf-remove" data-entry="${i}" style="font-size:0.7rem; color:var(--error,#f44336);">✕</button>
+            <button class="btn btn-ghost btn-compact perf-remove" data-entry="${i}" style="font-size:0.7rem; color:var(--error,#f44336);" aria-label="${t("genericDelete")}">${icon("close", { size: 14 })}</button>
           </div>
         </div>
         ${sectionsHtml ? `<details style="margin-top:0.4rem;"><summary style="font-size:0.68rem; cursor:pointer; color:var(--muted);">Secciones</summary><div style="padding:0.3rem 0;">${sectionsHtml}</div></details>` : ""}
@@ -210,7 +211,7 @@ export async function mountPerformanceOrderPage(cont: HTMLElement): Promise<void
     }
     saveSetlists(lists);
     refreshSetlistSelect();
-    showToastBrief("✓ Setlist guardado");
+    showToastBrief("Setlist guardado");
   });
 
   // Load setlist

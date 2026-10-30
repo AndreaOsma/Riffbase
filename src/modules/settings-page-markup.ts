@@ -88,7 +88,13 @@ export function buildSettingsMainViewMarkup(): string {
             <h2 class="settings-section-title">${t("settingsBrandTitle")}</h2>
             <p class="settings-section-hint">${t("settingsBrandHelp")}</p>
             <div class="settings-fields">
-              <label class="settings-field"><span>${t("settingsBandName")}</span><input id="settings-band-name" type="text" maxlength="120" placeholder="${t("settingsPlaceholderBand")}" /></label>
+              <label class="settings-field"><span>${t("settingsActType")}</span>
+                <select id="settings-act-type">
+                  <option value="band">${t("settingsActTypeBand")}</option>
+                  <option value="solo">${t("settingsActTypeSolo")}</option>
+                </select>
+              </label>
+              <label class="settings-field"><span id="settings-band-name-label">${t("settingsBandName")}</span><input id="settings-band-name" type="text" maxlength="120" placeholder="${t("settingsPlaceholderBand")}" /></label>
               <label class="settings-field"><span>${t("settingsTopbarTitle")}</span><input id="settings-brand-title" type="text" maxlength="120" placeholder="${t("settingsPlaceholderBand")}" /></label>
             </div>
           </section>
@@ -162,31 +168,6 @@ export function buildSettingsMainViewMarkup(): string {
         <div class="settings-advanced-stack">
           ${advancedWorkspacePanel()}
         </div>
-        ${APP_RUNTIME === "saas" ? `
-        <div id="panel-saas-pro-grants" class="panel settings-card" style="margin-top:1rem;">
-          <h2 class="settings-section-title" style="margin-top:0;">${t("settingsProGrantsTitle")}</h2>
-          <p class="settings-section-hint">${t("settingsProGrantsHelp")}</p>
-          <div class="settings-fields">
-            <div class="settings-fields-grid">
-              <input id="grant-band-key" type="text" placeholder="${t("settingsGrantPlaceholderBandKey")}" />
-              <input id="grant-band-name" type="text" placeholder="${t("settingsGrantPlaceholderBandName")}" />
-              <input id="grant-contact-email" type="email" placeholder="${t("settingsGrantPlaceholderContactEmail")}" />
-            </div>
-            <div class="settings-fields-grid">
-              <input id="grant-seats" type="number" min="1" max="500" value="5" />
-              <input id="grant-starts-at" type="date" />
-              <input id="grant-ends-at" type="date" />
-            </div>
-            <textarea id="grant-note" rows="2" placeholder="${t("settingsGrantPlaceholderNote")}"></textarea>
-            <div class="settings-actions">
-              <button class="btn btn-primary" type="button" id="btn-create-pro-grant">${t("settingsProGrantCta")}</button>
-            </div>
-          </div>
-          <div id="pro-grants-list" class="settings-versions-list">
-            <p class="settings-section-hint">${t("settingsProGrantsLoading")}</p>
-          </div>
-        </div>
-        ` : ""}
       </div>
     </div>
 
@@ -194,7 +175,7 @@ export function buildSettingsMainViewMarkup(): string {
       <div id="settings-midi-container" class="panel settings-midi-panel"></div>
       <a class="panel settings-members-card" href="/?view=settings&section=members">
         <div>
-          <strong>${t("menuMembers")}</strong>
+          <strong id="settings-members-card-title">${t("menuMembers")}</strong>
           <p>${t("settingsMembersCardDesc")}</p>
         </div>
         <span class="settings-members-card-arrow" aria-hidden="true">→</span>

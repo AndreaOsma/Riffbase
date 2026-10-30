@@ -1,0 +1,9 @@
+# Embedded iOS bundle — same core deps as requirements.txt minus gunicorn (fork()-based,
+# UNIX-only, doesn't run under the embedded interpreter) plus waitress (pure-Python WSGI)
+# and flask-cors (only imported when RIFFBASE_NATIVE_MODE=1, see app.py). No transcription
+# extras (requirements-transcription.txt) — those pull in onnxruntime/librosa/numba/
+# scikit-learn, far too much for an iOS bundle; can revisit as an optional extra later.
+flask==3.1.0
+flask-limiter==3.8.0
+waitress==3.0.2
+flask-cors==5.0.0

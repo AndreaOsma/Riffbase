@@ -9,6 +9,7 @@ import { escapeHtml } from "../utils/sanitize";
 import { fetchJson } from "../utils/http";
 import { fetchAllTasks } from "./tasks";
 import { effectiveEndDate, eventIntervalMs, formatEventDateRange } from "../utils/event-schedule";
+import { icon } from "../utils/icons";
 
 type Translate = (key: LocaleKey, replacements?: Record<string, string | number>) => string;
 
@@ -33,7 +34,7 @@ function formatUpcomingEventItem(
   const meta: string[] = [];
   if (placeShort) meta.push(`@ ${placeShort}`);
   if (start && end) meta.push(`${escape(start)}–${escape(end)}`);
-  const icon = e.event_type === "Concert" ? "🎸" : "🎙️";
+  const glyph = icon(e.event_type === "Concert" ? "guitar" : "mic", { size: 18 });
   const metaBlock = meta.length
     ? `<div class="upcoming-item__meta">${meta.join(" · ")}</div>`
     : "";
@@ -41,7 +42,7 @@ function formatUpcomingEventItem(
   return `<article class="upcoming-item" data-id="${e.id}" tabindex="0" role="button">
     <time class="upcoming-item__date" datetime="${escape(e.event_date)}">${escape(dateLabel)}</time>
     <div class="upcoming-item__body">
-      <div class="upcoming-item__title">${icon} <strong>${escape(e.title)}</strong></div>
+      <div class="upcoming-item__title">${glyph} <strong>${escape(e.title)}</strong></div>
       ${metaBlock}
     </div>
   </article>`;
@@ -66,7 +67,7 @@ export function mountDashboardHome(
         <div class="dash-panels-row">
           <div class="panel dash-panel dash-panel--highlight">
             <div class="dash-panel__head">
-              <h2>📅 ${ctx.t("upcomingEvents")}</h2>
+              <h2>${icon("calendar", { size: 20 })} ${ctx.t("upcomingEvents")}</h2>
               <button type="button" class="btn btn-ghost btn-compact dash-collapse-btn" data-target="upcoming-list-container">${ctx.t("songsHide")}</button>
             </div>
             <div id="upcoming-list-container" class="dash-panel__body">
@@ -79,7 +80,7 @@ export function mountDashboardHome(
 
           <div class="panel dash-panel dash-panel--highlight">
             <div class="dash-panel__head">
-              <h2>📝 ${ctx.t("tasksTitle")}</h2>
+              <h2>${icon("setlistDoc", { size: 20 })} ${ctx.t("tasksTitle")}</h2>
               <button type="button" class="btn btn-ghost btn-compact dash-collapse-btn" data-target="dashboard-tasks-container">${ctx.t("songsHide")}</button>
             </div>
             <div id="dashboard-tasks-container" class="dash-panel__body">
@@ -92,15 +93,15 @@ export function mountDashboardHome(
         </div>
 
         <div class="dash-shortcuts-grid" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: 1.2rem;">
-          <a class="panel" href="/?view=songs" style="text-decoration:none; display:flex; flex-direction:column; gap:0.6rem; padding:1.5rem; transition:transform 0.2s ease;" onmouseover="this.style.borderColor='var(--accent)'" onmouseout="this.style.borderColor='var(--border)'"><span style="font-size:1.8rem;">🎼</span><strong>${ctx.t("menuSongs")}</strong><p style="margin:0; font-size:0.8rem; color:var(--muted);">${ctx.t("dashSongsBlurb")}</p></a>
-          <a class="panel" href="/?view=calendar" style="text-decoration:none; display:flex; flex-direction:column; gap:0.6rem; padding:1.5rem; transition:transform 0.2s ease;" onmouseover="this.style.borderColor='var(--accent)'" onmouseout="this.style.borderColor='var(--border)'"><span style="font-size:1.8rem;">📅</span><strong>${ctx.t("menuCalendar")}</strong><p style="margin:0; font-size:0.8rem; color:var(--muted);">${ctx.t("dashCalendarBlurb")}</p></a>
-          <a class="panel" href="/?view=setlists" style="text-decoration:none; display:flex; flex-direction:column; gap:0.6rem; padding:1.5rem; transition:transform 0.2s ease;" onmouseover="this.style.borderColor='var(--accent)'" onmouseout="this.style.borderColor='var(--border)'"><span style="font-size:1.8rem;">📋</span><strong>${ctx.t("menuSetlists")}</strong><p style="margin:0; font-size:0.8rem; color:var(--muted);">${ctx.t("dashSetlistsBlurb")}</p></a>
-          <a class="panel" href="/?view=albums" style="text-decoration:none; display:flex; flex-direction:column; gap:0.6rem; padding:1.5rem; transition:transform 0.2s ease;" onmouseover="this.style.borderColor='var(--accent)'" onmouseout="this.style.borderColor='var(--border)'"><span style="font-size:1.8rem;">💿</span><strong>${ctx.t("menuAlbums")}</strong><p style="margin:0; font-size:0.8rem; color:var(--muted);">${ctx.t("dashAlbumsBlurb")}</p></a>
-          <a class="panel" href="/?view=lore" style="text-decoration:none; display:flex; flex-direction:column; gap:0.6rem; padding:1.5rem; transition:transform 0.2s ease;" onmouseover="this.style.borderColor='var(--accent)'" onmouseout="this.style.borderColor='var(--border)'"><span style="font-size:1.8rem;">📖</span><strong>${ctx.t("menuLore")}</strong><p style="margin:0; font-size:0.8rem; color:var(--muted);">${ctx.t("dashLoreBlurb")}</p></a>
-          <a class="panel" href="/?view=sessions" style="text-decoration:none; display:flex; flex-direction:column; gap:0.6rem; padding:1.5rem; transition:transform 0.2s ease;" onmouseover="this.style.borderColor='var(--accent)'" onmouseout="this.style.borderColor='var(--border)'"><span style="font-size:1.8rem;">📸</span><strong>${ctx.t("menuSessions")}</strong><p style="margin:0; font-size:0.8rem; color:var(--muted);">${ctx.t("dashSessionsBlurb")}</p></a>
-          <a class="panel" href="/?view=socials" style="text-decoration:none; display:flex; flex-direction:column; gap:0.6rem; padding:1.5rem; transition:transform 0.2s ease;" onmouseover="this.style.borderColor='var(--accent)'" onmouseout="this.style.borderColor='var(--border)'"><span style="font-size:1.8rem;">📱</span><strong>${ctx.t("menuSocials")}</strong><p style="margin:0; font-size:0.8rem; color:var(--muted);">${ctx.t("dashSocialsBlurb")}</p></a>
-          <a class="panel" href="/?view=videoclips" style="text-decoration:none; display:flex; flex-direction:column; gap:0.6rem; padding:1.5rem; transition:transform 0.2s ease;" onmouseover="this.style.borderColor='var(--accent)'" onmouseout="this.style.borderColor='var(--border)'"><span style="font-size:1.8rem;">🎬</span><strong>${ctx.t("menuVideoclips")}</strong><p style="margin:0; font-size:0.8rem; color:var(--muted);">${ctx.t("dashVideoclipsBlurb")}</p></a>
-          <a class="panel" href="/?view=tools" style="text-decoration:none; display:flex; flex-direction:column; gap:0.6rem; padding:1.5rem; transition:transform 0.2s ease;" onmouseover="this.style.borderColor='var(--accent)'" onmouseout="this.style.borderColor='var(--border)'"><span style="font-size:1.8rem;">🛠️</span><strong>${ctx.t("menuTools")}</strong><p style="margin:0; font-size:0.8rem; color:var(--muted);">${ctx.t("dashToolsBlurb")}</p></a>
+          <a class="panel dash-tile" href="/?view=songs" style="text-decoration:none; display:flex; flex-direction:column; gap:0.6rem; padding:1.5rem; transition:transform 0.2s ease;"><span style="color:var(--accent); line-height:0;" aria-hidden="true">${icon("score", { size: 28 })}</span><strong>${ctx.t("menuSongs")}</strong><p style="margin:0; font-size:0.8rem; color:var(--muted);">${ctx.t("dashSongsBlurb")}</p></a>
+          <a class="panel dash-tile" href="/?view=calendar" style="text-decoration:none; display:flex; flex-direction:column; gap:0.6rem; padding:1.5rem; transition:transform 0.2s ease;"><span style="color:var(--accent); line-height:0;" aria-hidden="true">${icon("calendar", { size: 28 })}</span><strong>${ctx.t("menuCalendar")}</strong><p style="margin:0; font-size:0.8rem; color:var(--muted);">${ctx.t("dashCalendarBlurb")}</p></a>
+          <a class="panel dash-tile" href="/?view=setlists" style="text-decoration:none; display:flex; flex-direction:column; gap:0.6rem; padding:1.5rem; transition:transform 0.2s ease;"><span style="color:var(--accent); line-height:0;" aria-hidden="true">${icon("setlistDoc", { size: 28 })}</span><strong>${ctx.t("menuSetlists")}</strong><p style="margin:0; font-size:0.8rem; color:var(--muted);">${ctx.t("dashSetlistsBlurb")}</p></a>
+          <a class="panel dash-tile" href="/?view=albums" style="text-decoration:none; display:flex; flex-direction:column; gap:0.6rem; padding:1.5rem; transition:transform 0.2s ease;"><span style="color:var(--accent); line-height:0;" aria-hidden="true">${icon("album", { size: 28 })}</span><strong>${ctx.t("menuAlbums")}</strong><p style="margin:0; font-size:0.8rem; color:var(--muted);">${ctx.t("dashAlbumsBlurb")}</p></a>
+          <a class="panel dash-tile" href="/?view=lore" style="text-decoration:none; display:flex; flex-direction:column; gap:0.6rem; padding:1.5rem; transition:transform 0.2s ease;"><span style="color:var(--accent); line-height:0;" aria-hidden="true">${icon("lore", { size: 28 })}</span><strong>${ctx.t("menuLore")}</strong><p style="margin:0; font-size:0.8rem; color:var(--muted);">${ctx.t("dashLoreBlurb")}</p></a>
+          <a class="panel dash-tile" href="/?view=sessions" style="text-decoration:none; display:flex; flex-direction:column; gap:0.6rem; padding:1.5rem; transition:transform 0.2s ease;"><span style="color:var(--accent); line-height:0;" aria-hidden="true">${icon("camera", { size: 28 })}</span><strong>${ctx.t("menuSessions")}</strong><p style="margin:0; font-size:0.8rem; color:var(--muted);">${ctx.t("dashSessionsBlurb")}</p></a>
+          <a class="panel dash-tile" href="/?view=socials" style="text-decoration:none; display:flex; flex-direction:column; gap:0.6rem; padding:1.5rem; transition:transform 0.2s ease;"><span style="color:var(--accent); line-height:0;" aria-hidden="true">${icon("social", { size: 28 })}</span><strong>${ctx.t("menuSocials")}</strong><p style="margin:0; font-size:0.8rem; color:var(--muted);">${ctx.t("dashSocialsBlurb")}</p></a>
+          <a class="panel dash-tile" href="/?view=videoclips" style="text-decoration:none; display:flex; flex-direction:column; gap:0.6rem; padding:1.5rem; transition:transform 0.2s ease;"><span style="color:var(--accent); line-height:0;" aria-hidden="true">${icon("video", { size: 28 })}</span><strong>${ctx.t("menuVideoclips")}</strong><p style="margin:0; font-size:0.8rem; color:var(--muted);">${ctx.t("dashVideoclipsBlurb")}</p></a>
+          <a class="panel dash-tile" href="/?view=tools" style="text-decoration:none; display:flex; flex-direction:column; gap:0.6rem; padding:1.5rem; transition:transform 0.2s ease;"><span style="color:var(--accent); line-height:0;" aria-hidden="true">${icon("tools", { size: 28 })}</span><strong>${ctx.t("menuTools")}</strong><p style="margin:0; font-size:0.8rem; color:var(--muted);">${ctx.t("dashToolsBlurb")}</p></a>
         </div>
       </div>
     `;
@@ -197,7 +198,7 @@ export function mountDashboardHome(
 
   void (async () => {
     const [eventsResult, tasksResult] = await Promise.allSettled([
-      fetchJson<BandEvent[]>(API_EVENTS, { credentials: "same-origin" }),
+      fetchJson<BandEvent[]>(API_EVENTS, { credentials: "include" }),
       fetchAllTasks(),
     ]);
 

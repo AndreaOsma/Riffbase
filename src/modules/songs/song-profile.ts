@@ -9,6 +9,7 @@ import { fetchJson, fetchOk } from "../../utils/http";
 import { lyricsHistoryEntryDisplay } from "../../utils/lyrics-history";
 import { escapeHtml } from "../../utils/sanitize";
 import { openStudioTeleprompter } from "../../utils/studio-teleprompter";
+import { sectionTypeLabel } from "../../utils/section-type-label";
 import { confirmAction, createSaveStatusController, promptTextAction } from "../../utils/ui";
 import { API_RELATIONS, MAX_AUDIO_UPLOAD_BYTES, MAX_IMAGE_UPLOAD_BYTES } from "./constants";
 import { getBestAudioUrl } from "./helpers";
@@ -28,6 +29,7 @@ import type { GearNotes, LyricsSection, PlayGlobalAudio, RecordingRow, ShowToast
 import type { SongRow } from "./types";
 import { mountToneBridgePanel } from "./tone-bridge";
 import type { ToneAssetRow } from "../../types/tone-assets";
+import { icon, type IconName } from "../../utils/icons";
 
 /** Legacy header mini-cover (removed from markup; hide if an old bundle still injects it). */
 function stripLegacySongProfileCover(root: ParentNode = document): void {
@@ -177,9 +179,11 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
   const setChecklistItem = (id: string, done: boolean, label: string) => {
     const el = document.getElementById(id);
     if (!el) return;
-    el.textContent = `${done ? "✓" : "•"} ${label}`;
-    el.style.color = done ? "var(--accent)" : "var(--muted)";
-    el.style.fontWeight = done ? "700" : "500";
+    // Chip markup lives in song-profile-markup.ts; only its state and label change here.
+    el.classList.toggle("is-on", done);
+    const text = el.querySelector("span");
+    if (text) text.textContent = label;
+    el.setAttribute("aria-label", `${label}: ${done ? t("songChecklistDone") : t("songChecklistPending")}`);
   };
 
   const saveStatus = createSaveStatusController(document.getElementById("save-status"));
@@ -208,6 +212,8 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
     collapsedSections.add("song-section-config");
     collapsedSections.add("song-section-relations");
     collapsedSections.add("song-section-history");
+    // Tone presets / IRs are a specialist tool: closed until someone opens it.
+    collapsedSections.add("song-section-tone-bridge");
   }
 
   const persistCollapsedSections = () => {
@@ -236,7 +242,7 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
       void fetchJson(`/api/me/ui-prefs/${encodeURIComponent(remoteCollapsePrefKey)}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
+        credentials: "include",
         body: JSON.stringify({ pref_value: JSON.stringify(Array.from(collapsedSections)) }),
       }).catch(() => {
         // silent: local sessionStorage remains as fallback
@@ -247,7 +253,7 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
   const loadCollapsedSectionsRemote = async () => {
     try {
       const pref = await fetchJson<{ pref_value?: string | null }>(`/api/me/ui-prefs/${encodeURIComponent(remoteCollapsePrefKey)}`, {
-        credentials: "same-origin",
+        credentials: "include",
       });
       const raw = String(pref?.pref_value || "").trim();
       if (!raw) return;
@@ -320,21 +326,21 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
     lyricsCont.innerHTML = currentLyrics.map((sec, i) => `
       <div class="panel lyrics-section ${voiceClass(sec.voice)}" data-lyrics-idx="${i}">
         <div class="lyrics-section__header" style="gap:0.45rem; flex-wrap:wrap;">
-          <select class="lyrics-sec-type" data-idx="${i}" style="max-width:170px;">
+          <select class="lyrics-sec-type" data-idx="${i}" style="max-width:170px;" aria-label="${t("lyricsSecTypeLabel", { n: i + 1 })}">
             ${Object.entries(SECTION_TYPE_LABELS)
               .map(([val, label]) => `<option value="${val}" ${normalizeSectionType(sec.type) === val ? "selected" : ""}>${escapeHtml(label)}</option>`)
               .join("")}
           </select>
           ${buildVoicePickerHtml(i, String(sec.voice || ""))}
-          <input class="lyrics-sec-repeats" data-idx="${i}" type="number" min="1" max="32" step="1" value="${normalizeSectionRepeats(sec.repeats ?? sec.repeat ?? 1)}" style="width:72px;" title="Repeticiones" />
+          <input class="lyrics-sec-repeats" data-idx="${i}" type="number" min="1" max="32" step="1" value="${normalizeSectionRepeats(sec.repeats ?? sec.repeat ?? 1)}" style="width:72px;" title="${t("lyricsSecRepeats")}" aria-label="${t("lyricsSecRepeats")}" />
           <label style="font-size:0.7rem; color:var(--muted);">M</label>
-          <input class="lyrics-sec-start-measure" data-idx="${i}" type="number" min="1" step="1" value="${sec.startMeasure ?? ""}" placeholder="—" style="width:48px; font-size:0.75rem;" title="Compás inicial" />
+          <input class="lyrics-sec-start-measure" data-idx="${i}" type="number" min="1" step="1" value="${sec.startMeasure ?? ""}" placeholder="—" style="width:48px; font-size:0.75rem;" title="${t("lyricsSecStartMeasure")}" aria-label="${t("lyricsSecStartMeasure")}" />
           <label style="font-size:0.7rem; color:var(--muted);">×</label>
-          <input class="lyrics-sec-measure-count" data-idx="${i}" type="number" min="1" step="1" value="${sec.measureCount ?? ""}" placeholder="4" style="width:40px; font-size:0.75rem;" title="Nº compases" />
-          <button class="btn btn-ghost btn-compact del-sec" data-idx="${i}" style="margin-left:auto;">✕</button>
+          <input class="lyrics-sec-measure-count" data-idx="${i}" type="number" min="1" step="1" value="${sec.measureCount ?? ""}" placeholder="4" style="width:40px; font-size:0.75rem;" title="${t("lyricsSecMeasureCount")}" aria-label="${t("lyricsSecMeasureCount")}" />
+          <button type="button" class="btn btn-quiet btn-compact del-sec" data-idx="${i}" style="margin-left:auto;" aria-label="${t("lyricsSecDelete", { n: i + 1 })}" title="${t("lyricsSecDelete", { n: i + 1 })}">${icon("close", { size: 16 })}</button>
         </div>
-        <textarea class="lyrics-sec-text" data-idx="${i}" rows="4" style="width:100%; resize:vertical;">${escapeHtml(String(sec.text || ""))}</textarea>
-        <textarea class="lyrics-sec-vocal-notes" data-idx="${i}" rows="2" style="width:100%; resize:vertical; font-size:0.8rem; color:var(--muted); font-style:italic;" placeholder="Notas de interpretación (dinámica, respiración…)">${escapeHtml(String(sec.vocalNotes || ""))}</textarea>
+        <textarea class="lyrics-sec-text" data-idx="${i}" rows="4" style="width:100%; resize:vertical;" aria-label="${t("lyricsSecText", { n: i + 1 })}">${escapeHtml(String(sec.text || ""))}</textarea>
+        <textarea class="lyrics-sec-vocal-notes" data-idx="${i}" rows="2" style="width:100%; resize:vertical; font-size:0.8rem; color:var(--muted); font-style:italic;" placeholder="${t("lyricsSecVocalNotesPh")}" aria-label="${t("lyricsVocalNotes")}">${escapeHtml(String(sec.vocalNotes || ""))}</textarea>
       </div>
     `).join("");
   };
@@ -347,7 +353,7 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
         await fetchOk(`${API_SONGS}/${sid_param}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          credentials: "same-origin",
+          credentials: "include",
           body: JSON.stringify({ lyrics: JSON.stringify(currentLyrics), author: getAuthor() }),
         });
         saveStatus.saved();
@@ -381,11 +387,11 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
     albums?: { id: number; title: string }[];
   };
 
-  const relationCard = (href: string, kind: string, title: string, detail = ""): string => `
+  const relationCard = (href: string, kind: string, title: string, detail = "", ico?: IconName): string => `
         <a class="panel song-relation-card" href="${escapeHtml(href)}" style="text-decoration:none; color:var(--text); padding:0.7rem;">
           <div style="display:flex; justify-content:space-between; gap:0.6rem; align-items:flex-start;">
             <div style="min-width:0;">
-              <span class="label-muted" style="margin:0; font-size:0.72rem; display:block;">${escapeHtml(kind)}</span>
+              <span class="label-muted" style="margin:0; font-size:0.72rem; display:block;">${ico ? `${icon(ico, { size: 12 })} ` : ""}${escapeHtml(kind)}</span>
               <strong style="font-size:0.88rem; display:block; margin-top:0.15rem;">${escapeHtml(title)}</strong>
               ${detail ? `<span class="label-muted" style="margin:0.2rem 0 0; font-size:0.78rem; display:block;">${escapeHtml(detail)}</span>` : ""}
             </div>
@@ -423,15 +429,17 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
     relationsEl.innerHTML = `<p class="label-muted">${t("songRelatedLoading")}</p>`;
     try {
       const data = await fetchJson<SongRelationsPayload>(API_RELATIONS(songId), {
-        credentials: "same-origin",
+        credentials: "include",
       });
       const cards: string[] = [];
       for (const row of data.setlists || []) {
         cards.push(
           relationCard(
             `/?view=setlist&setlist=${row.id}`,
-            `📋 ${t("menuSetlists")}`,
+            t("menuSetlists"),
             String(row.title || t("untitled")),
+            "",
+            "setlist",
           ),
         );
       }
@@ -440,9 +448,10 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
         cards.push(
           relationCard(
             `/?view=event&event=${row.id}`,
-            `📅 ${t("menuCalendar")}`,
+            t("menuCalendar"),
             String(row.title || t("untitled")),
             date,
+            "calendar",
           ),
         );
       }
@@ -450,8 +459,10 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
         cards.push(
           relationCard(
             `/?view=album&album=${row.id}`,
-            `💿 ${t("menuAlbums")}`,
+            t("menuAlbums"),
             String(row.title || t("untitled")),
+            "",
+            "album",
           ),
         );
       }
@@ -509,7 +520,7 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
     if (!historyEl) return;
     historyEl.innerHTML = `<p class="label-muted">${t("dashLoading")}</p>`;
     try {
-      const rows = await fetchJson<any[]>(`${API_SONGS}/${songId}/history`, { credentials: "same-origin" });
+      const rows = await fetchJson<any[]>(`${API_SONGS}/${songId}/history`, { credentials: "include" });
       historyRowsCache = Array.isArray(rows) ? rows : [];
       if (currentHistorySongId !== songId) {
         historyPage = 1;
@@ -524,7 +535,7 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
   const loadBandMembers = async () => {
     if (membersLoaded) return;
     try {
-      const raw = await fetchJson<any[]>(API_MEMBERS, { credentials: "same-origin" });
+      const raw = await fetchJson<any[]>(API_MEMBERS, { credentials: "include" });
       bandMembers = (raw || []).map((m: any) => ({
         id: Number(m.id),
         name: String(m.display_name || m.name || "").trim(),
@@ -547,7 +558,7 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
         registration_genre: genreEl?.value?.trim() || "",
         registration_authors_json: JSON.stringify(authors),
       }),
-      credentials: "same-origin",
+      credentials: "include",
     });
     if (currentSongSnapshot) {
       currentSongSnapshot.registration_genre = genreEl?.value?.trim() || "";
@@ -585,7 +596,7 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
 
   const fetchSong = async () => {
     if (!membersLoaded) await loadBandMembers();
-    const s = await fetchJson<SongRow>(`${API_SONGS}/${sid_param}`, { credentials: "same-origin" });
+    const s = await fetchJson<SongRow>(`${API_SONGS}/${sid_param}`, { credentials: "include" });
     currentSongSnapshot = s;
     syncArchiveButton(s);
     currentPrimaryImageId = Array.isArray(s.images)
@@ -636,7 +647,7 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
         pbtn.id = "btn-play-song-profile";
         pbtn.type = "button";
         pbtn.className = "btn btn-primary btn-compact";
-        pbtn.textContent = t("btnListen");
+        pbtn.innerHTML = `${icon("play", { size: 16 })} ${escapeHtml(t("btnListen"))}`;
         pbtn.onclick = () => playGlobalAudio(audioUrl, s.title);
         titleActions.appendChild(pbtn);
       }
@@ -661,8 +672,8 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
       galleryCont.innerHTML = (s.images || []).map((img: SongImage) => `
         <div class="song-gallery-thumb${img.is_primary ? " song-gallery-thumb--primary" : ""}">
           <img src="${escapeHtml(img.image_url)}" style="width:100%; aspect-ratio:1; object-fit:cover; cursor:zoom-in;" class="zoomable" alt="" />
-          <button type="button" class="song-gallery-btn song-gallery-btn--primary" data-img-primary="${img.id}">★</button>
-          <button type="button" class="song-gallery-btn song-gallery-btn--del" data-img-del="${img.id}" title="${escapeHtml(t("genericDelete"))}" aria-label="${escapeHtml(t("genericDelete"))}">✕</button>
+          <button type="button" class="song-gallery-btn song-gallery-btn--primary" data-img-primary="${img.id}" aria-label="${escapeHtml(t("galleryMakePrimary"))}" title="${escapeHtml(t("galleryMakePrimary"))}">${icon("star", { size: 16 })}</button>
+          <button type="button" class="song-gallery-btn song-gallery-btn--del" data-img-del="${img.id}" title="${escapeHtml(t("genericDelete"))}" aria-label="${escapeHtml(t("genericDelete"))}">${icon("close", { size: 16 })}</button>
         </div>`).join("");
     }
 
@@ -670,7 +681,7 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
     if (!isCoverSongType(s.song_type)) {
       const doneLyrics = Number(s.lyrics_finalized || 0) === 1;
       const doneArtwork = Boolean(coverUrl);
-      const doneScore = Boolean(s.has_score || String(s.song_musicxml || "").trim() || String(s.tab_text || "").trim());
+      const doneScore = Boolean(s.has_score || s.has_tab || s.has_gp_file || String(s.song_musicxml || "").trim() || String(s.tab_text || "").trim());
       const doneMaster = hasMasterRecording(s.recordings);
       const completedSteps = [doneLyrics, doneArtwork, doneScore, doneMaster].filter(Boolean).length;
       const progressPct = Math.round((completedSteps / 4) * 100);
@@ -680,7 +691,7 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
       if (pLb) pLb.textContent = `${progressPct}%`;
       setChecklistItem("song-check-lyrics", doneLyrics, t("songLyricsFinalized"));
       setChecklistItem("song-check-artwork", doneArtwork, t("songChecklistArt"));
-      setChecklistItem("song-check-score", doneScore, t("songsEditScore"));
+      setChecklistItem("song-check-score", doneScore, t("songChecklistScoreTab"));
       setChecklistItem("song-check-master", doneMaster, t("songRecordingTypeMaster"));
     }
 
@@ -699,7 +710,7 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
               ${new Date(c.time * 1000).toISOString().substr(14, 5)}
             </button>
             <span style="flex:1;">${escapeHtml(c.text)}</span>
-            <button class="btn btn-ghost btn-compact del-comment" data-idx="${idx}">✕</button>
+            <button class="btn btn-ghost btn-compact del-comment" data-idx="${idx}" aria-label="${t("genericDelete")}">${icon("close", { size: 14 })}</button>
           </div>
         `).join("");
         document.querySelectorAll(".jump-comment").forEach(b => b.addEventListener("click", () => {
@@ -729,12 +740,28 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
       });
     }
 
+    const RECORDING_SECTION_TYPES = [
+      "intro", "verse", "prechorus", "chorus", "bridge", "outro", "instrumental", "solo", "other",
+    ];
     document.getElementById("recordings-list")!.innerHTML = (s.recordings || []).map((r: RecordingRow) => `
-      <div class="panel" style="display:flex; justify-content:space-between; align-items:center; padding:0.5rem; background:rgba(255,255,255,0.02);">
-        <strong style="font-size:0.85rem;">${escapeHtml(r.label)}</strong>
+      <div class="panel" style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; padding:0.5rem; background:rgba(255,255,255,0.02); flex-wrap:wrap;">
+        <input
+          type="text"
+          class="rec-label-input"
+          data-id="${r.id}"
+          value="${escapeHtml(r.label)}"
+          style="flex:1 1 8rem; min-width:6rem; font-size:0.85rem; font-weight:700; background:transparent; border:1px solid transparent; border-radius:6px; padding:0.15rem 0.35rem;"
+        />
+        <select class="rec-section-select" data-id="${r.id}" style="font-size:0.78rem; max-width:8.5rem;">
+          <option value="">${t("songRecordingSectionUnset")}</option>
+          ${RECORDING_SECTION_TYPES.map(
+            (sec) =>
+              `<option value="${sec}" ${r.section === sec ? "selected" : ""}>${escapeHtml(sectionTypeLabel(sec))}</option>`,
+          ).join("")}
+        </select>
         <div style="display:flex; gap:0.4rem;">
-          <button class="btn btn-ghost btn-compact play-rec" data-url="${escapeHtml(r.url)}">▶</button>
-          <button class="btn btn-ghost btn-compact del-rec" data-id="${r.id}">✕</button>
+          <button class="btn btn-ghost btn-compact play-rec" data-url="${escapeHtml(r.url)}" aria-label="${t("btnListen")}">${icon("play", { size: 16 })}</button>
+          <button class="btn btn-ghost btn-compact del-rec" data-id="${r.id}" aria-label="${t("genericDelete")}">${icon("close", { size: 14 })}</button>
         </div>
       </div>
     `).join("");
@@ -742,6 +769,46 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
       const url = (b as HTMLElement).dataset.url;
       if (url) playGlobalAudio(resolveRecordingPlayUrl(url), s.title);
     }));
+    document.querySelectorAll<HTMLInputElement>(".rec-label-input").forEach((input) => {
+      const original = input.value;
+      input.addEventListener("blur", async () => {
+        const next = input.value.trim();
+        if (!next || next === original) {
+          input.value = next || original;
+          return;
+        }
+        try {
+          await fetchOk(`${API_SONGS}/${sid_param}/recordings/${input.dataset.id}`, {
+            method: "PATCH",
+            credentials: "include",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ label: next }),
+          });
+          showToast(t("toastRecordingUpdated"), "success", 1000);
+        } catch {
+          input.value = original;
+          showToast(t("toastRecordingUpdateFail"), "error", 1800);
+        }
+      });
+      input.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter") input.blur();
+      });
+    });
+    document.querySelectorAll<HTMLSelectElement>(".rec-section-select").forEach((select) => {
+      select.addEventListener("change", async () => {
+        try {
+          await fetchOk(`${API_SONGS}/${sid_param}/recordings/${select.dataset.id}`, {
+            method: "PATCH",
+            credentials: "include",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ section: select.value }),
+          });
+          showToast(t("toastRecordingUpdated"), "success", 1000);
+        } catch {
+          showToast(t("toastRecordingUpdateFail"), "error", 1800);
+        }
+      });
+    });
 
     // Zoom and gallery actions from HEAD
     document.querySelectorAll("#primary-cover-large .zoomable, #gallery-container .zoomable").forEach((img) =>
@@ -756,7 +823,7 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
     );
     document.querySelectorAll("[data-img-primary]").forEach(b => b.addEventListener("click", async () => {
       try {
-        await fetchOk(`${API_SONGS}/${sid_param}/images/${(b as any).dataset.imgPrimary}`, { method: "PATCH", credentials: "same-origin" });
+        await fetchOk(`${API_SONGS}/${sid_param}/images/${(b as any).dataset.imgPrimary}`, { method: "PATCH", credentials: "include" });
         showToast(t("toastCoverUpdated"), "success", 1200);
         fetchSong();
       } catch {
@@ -765,7 +832,7 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
     }));
     document.querySelectorAll("[data-img-del]").forEach(b => b.addEventListener("click", async () => {
       try {
-        await fetchOk(`${API_SONGS}/${sid_param}/images/${(b as any).dataset.imgDel}`, { method: "DELETE", credentials: "same-origin" });
+        await fetchOk(`${API_SONGS}/${sid_param}/images/${(b as any).dataset.imgDel}`, { method: "DELETE", credentials: "include" });
         showToast(t("toastImageRemoved"), "success", 1200);
         fetchSong();
       } catch {
@@ -782,7 +849,7 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
       });
       if (!ok) return;
       try {
-        await fetchOk(`${API_SONGS}/${sid_param}/recordings/${btn.dataset.id}`, { method: "DELETE", credentials: "same-origin" });
+        await fetchOk(`${API_SONGS}/${sid_param}/recordings/${btn.dataset.id}`, { method: "DELETE", credentials: "include" });
         fetchSong();
         showToast(t("toastRecordingDeleted"), "success", 1200);
       } catch {
@@ -845,7 +912,7 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
       await fetchOk(`${API_SONGS}/${sid_param}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
+        credentials: "include",
         body: JSON.stringify({ archived: isArchived ? 0 : 1 }),
       });
       currentSongSnapshot = { ...song, archived: isArchived ? 0 : 1 };
@@ -870,7 +937,7 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
     try {
       await fetchOk(`${API_SONGS}/${sid_param}`, {
         method: "DELETE",
-        credentials: "same-origin",
+        credentials: "include",
       });
       showToast(t("toastSongDeleted"), "success", 1200);
       window.location.href = "/?view=songs";
@@ -908,17 +975,17 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
     if (recorder.state === "recording") {
       const blob = await recorder.stop();
       if (status) status.hidden = true;
-      btn.textContent = t("songMicRecord");
+      btn.querySelector(".song-mic-btn__label")!.textContent = t("songMicRecord");
       const label = await promptTextAction({ title: t("songMicSaveTitle"), message: t("songMicSaveMsg"), defaultValue: t("songMicSavePlaceholder") });
       if (label) {
         const fd = new FormData(); fd.append("file", blob, "rec.wav"); fd.append("label", label); fd.append("recording_type", "take");
-        await fetchOk(`${API_SONGS}/${sid_param}/recordings`, { method: "POST", body: fd, credentials: "same-origin" });
+        await fetchOk(`${API_SONGS}/${sid_param}/recordings`, { method: "POST", body: fd, credentials: "include" });
         fetchSong();
       }
     } else {
       await recorder.start();
       if (status) status.hidden = false;
-      btn.textContent = t("songMicStop");
+      btn.querySelector(".song-mic-btn__label")!.textContent = t("songMicStop");
     }
   });
 
@@ -934,7 +1001,7 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
     if (yt?.playing) cur = yt.currentTime || 0;
     comments.push({ time: cur, text, author: "Member" });
     notesData.comments = comments;
-    await fetchOk(`${API_SONGS}/${sid_param}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ gear_notes: JSON.stringify(notesData, null, 2) }), credentials: "same-origin" });
+    await fetchOk(`${API_SONGS}/${sid_param}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ gear_notes: JSON.stringify(notesData, null, 2) }), credentials: "include" });
     inp.value = "";
     fetchSong();
   });
@@ -954,7 +1021,7 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
     try {
       await fetchOk(`${API_SONGS}/${sid_param}/images/${currentPrimaryImageId}`, {
         method: "DELETE",
-        credentials: "same-origin",
+        credentials: "include",
       });
       showToast(t("coverRemoved"), "success", 1800);
       await fetchSong();
@@ -1102,7 +1169,7 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
       fetchOk(`${API_SONGS}/${sid_param}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
+        credentials: "include",
         body: JSON.stringify({ lyrics_finalized }),
       })
         .then(() => {
@@ -1151,7 +1218,7 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
     if (bpmTimeout) clearTimeout(bpmTimeout);
     bpmTimeout = window.setTimeout(async () => {
       try {
-        await fetchOk(`${API_SONGS}/${sid_param}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ bpm: parseInt((e.target as HTMLInputElement).value, 10) || null }), credentials: "same-origin" });
+        await fetchOk(`${API_SONGS}/${sid_param}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ bpm: parseInt((e.target as HTMLInputElement).value, 10) || null }), credentials: "include" });
         showToast(t("toastBpmSaved"), "success", 1000);
       } catch {
         showToast(t("toastBpmSaveFail"), "error", 1400);
@@ -1167,7 +1234,7 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ duration_seconds: Number.isFinite(raw) ? Math.max(0, raw) : null }),
-          credentials: "same-origin"
+          credentials: "include"
         });
         showToast(t("toastDurationSaved"), "success", 1000);
       } catch {
@@ -1194,7 +1261,7 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
               intro_count_in: Number.isFinite(introRaw) ? Math.max(0, Math.min(16, introRaw)) : null,
               vocal_notes: (document.getElementById("input-song-vocal-notes") as HTMLTextAreaElement | null)?.value || null
             }),
-            credentials: "same-origin"
+            credentials: "include"
           });
           presetStatus.saved();
         } catch {
@@ -1228,7 +1295,7 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
         song_type: (document.getElementById("select-song-type") as any).value, 
         published: (document.getElementById("select-published") as any).value === "1" 
       }), 
-      credentials: "same-origin" 
+      credentials: "include" 
     }); 
     fetchSong(); 
   }));
@@ -1260,7 +1327,7 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
       await fetchOk(`${API_SONGS}/${sid_param}/images`, {
         method: "POST",
         body: formData,
-        credentials: "same-origin"
+        credentials: "include"
       });
       fetchSong();
       showToast(t("toastImageAdded"), "success", 1200);
@@ -1306,7 +1373,7 @@ export const renderSongProfile = (container: HTMLElement, sid_param: string, sho
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ url: r.result, label: l || "Toma" }),
-          credentials: "same-origin"
+          credentials: "include"
         });
         fetchSong();
         showToast(t("toastAudioUploaded"), "success", 1300);

@@ -1,6 +1,7 @@
 import { AudioRecorder } from "../utils/audio-recorder";
 import { t } from "../i18n";
 import { getSelectedSongId } from "./rehearsal-session";
+import { icon } from "../utils/icons";
 
 interface Take {
   index: number;
@@ -98,8 +99,8 @@ function renderTakes(panel: HTMLElement | null): void {
     <div class="rec-take-row" data-take="${take.index}" style="display:flex; align-items:center; gap:0.5rem; padding:0.3rem 0; border-bottom:1px solid var(--border);">
       <span style="font-size:0.75rem; color:var(--muted); min-width:52px;">Take ${take.index}</span>
       <audio src="${take.objectUrl}" controls style="height:28px; flex:1; min-width:120px;"></audio>
-      <button class="btn btn-ghost btn-compact rec-save-btn" data-idx="${take.index}" style="font-size:0.72rem;">💾 ${t("recTakeSave")}</button>
-      <button class="btn btn-ghost btn-compact rec-del-btn" data-idx="${take.index}" style="font-size:0.72rem; color:var(--error, #f44336);">🗑</button>
+      <button class="btn btn-ghost btn-compact rec-save-btn" data-idx="${take.index}" style="font-size:0.72rem;">${icon("save", { size: 14 })} ${t("recTakeSave")}</button>
+      <button class="btn btn-ghost btn-compact rec-del-btn" data-idx="${take.index}" style="font-size:0.72rem; color:var(--error, #f44336);" aria-label="${t("genericDelete")}">${icon("trash", { size: 16 })}</button>
     </div>
   `).join("");
 
@@ -139,19 +140,19 @@ async function saveTake(idx: number, btn: HTMLButtonElement): Promise<void> {
     const res = await fetch(`${API_SONGS}/${sid}/recordings`, {
       method: "POST",
       body: form,
-      credentials: "same-origin",
+      credentials: "include",
     });
 
     if (res.ok) {
-      btn.textContent = "✓";
+      btn.innerHTML = `${icon("check", { size: 14 })} ${t("recTakeSave")}`;
       btn.style.color = "var(--success, #4caf50)";
     } else {
-      btn.textContent = "✗";
+      btn.innerHTML = `${icon("alert", { size: 14 })} ${t("recTakeSave")}`;
       btn.style.color = "var(--error, #f44336)";
       btn.disabled = false;
     }
   } catch {
-    btn.textContent = "✗";
+    btn.innerHTML = `${icon("alert", { size: 14 })} ${t("recTakeSave")}`;
     btn.disabled = false;
   }
 }

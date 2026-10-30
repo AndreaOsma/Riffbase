@@ -52,7 +52,7 @@ def register_organization_routes(app: Flask, limiter: Limiter, logger: logging.L
                 slug=slug,
                 name=name,
                 owner_email=str(member["email"]),
-                owner_name=optional_text_guarded(data, "owner_name", 180) or str(member.get("name") or ""),
+                owner_name=optional_text_guarded(data, "owner_name", 180) or str(member["name"] or ""),
             )
         return jsonify(org), 201
 
@@ -63,7 +63,7 @@ def register_organization_routes(app: Flask, limiter: Limiter, logger: logging.L
         if not member:
             abort(401)
         with db() as conn:
-            require_org_role(conn, str(member["email"]), {"org_owner", "org_admin", "band_admin"})
+            require_org_role(conn, str(member["email"]), {"org_owner", "org_admin", "band_admin"}, org_id)
             return jsonify(read_organization(conn, org_id))
 
     @app.route("/api/org/<int:org_id>/reporting", methods=["GET"])
@@ -73,7 +73,7 @@ def register_organization_routes(app: Flask, limiter: Limiter, logger: logging.L
         if not member:
             abort(401)
         with db() as conn:
-            require_org_role(conn, str(member["email"]), {"org_owner", "org_admin", "band_admin"})
+            require_org_role(conn, str(member["email"]), {"org_owner", "org_admin", "band_admin"}, org_id)
             return jsonify(organization_reporting(conn, org_id))
 
     @app.route("/api/org/<int:org_id>/bands", methods=["POST"])
@@ -84,7 +84,7 @@ def register_organization_routes(app: Flask, limiter: Limiter, logger: logging.L
             abort(401)
         data = request.get_json(silent=True) or {}
         with db() as conn:
-            require_org_role(conn, str(member["email"]), {"org_owner", "org_admin"})
+            require_org_role(conn, str(member["email"]), {"org_owner", "org_admin"}, org_id)
             band = add_organization_band(
                 conn,
                 org_id=org_id,
@@ -107,7 +107,7 @@ def register_organization_routes(app: Flask, limiter: Limiter, logger: logging.L
             row = conn.execute("SELECT org_id FROM organization_bands WHERE id = ?", (band_id,)).fetchone()
             if not row:
                 abort(404)
-            require_org_role(conn, str(member["email"]), {"org_owner", "org_admin"})
+            require_org_role(conn, str(member["email"]), {"org_owner", "org_admin"}, int(row["org_id"]))
             return jsonify(update_band_status(conn, band_id, status))
 
     @app.route("/api/org/bands/<int:band_id>/sync", methods=["POST"])
@@ -120,7 +120,7 @@ def register_organization_routes(app: Flask, limiter: Limiter, logger: logging.L
             row = conn.execute("SELECT org_id FROM organization_bands WHERE id = ?", (band_id,)).fetchone()
             if not row:
                 abort(404)
-            require_org_role(conn, str(member["email"]), {"org_owner", "org_admin", "band_admin"})
+            require_org_role(conn, str(member["email"]), {"org_owner", "org_admin", "band_admin"}, int(row["org_id"]))
             return jsonify(sync_band_stats(conn, band_id))
 
     @app.route("/api/org/<int:org_id>/members", methods=["POST"])
@@ -131,7 +131,7 @@ def register_organization_routes(app: Flask, limiter: Limiter, logger: logging.L
             abort(401)
         data = request.get_json(silent=True) or {}
         with db() as conn:
-            require_org_role(conn, str(member["email"]), {"org_owner", "org_admin"})
+            require_org_role(conn, str(member["email"]), {"org_owner", "org_admin"}, org_id)
             invited = invite_org_member(
                 conn,
                 org_id=org_id,

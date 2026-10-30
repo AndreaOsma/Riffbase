@@ -3,6 +3,7 @@
  */
 
 import { t } from "../i18n";
+import { icon } from "./icons";
 
 type YoutubePlayerState = {
   root: HTMLElement | null;
@@ -110,7 +111,7 @@ function ensureUi(): YoutubePlayerState {
     <div id="${PLAYER_ID}-header" style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem; padding:0.45rem 0.6rem; border-bottom:1px solid rgba(255,255,255,0.08); cursor:grab; user-select:none;">
       <strong id="${PLAYER_ID}-title" style="font-size:0.72rem; color:#fff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; pointer-events:none;">${t("youtubeMiniTitle")}</strong>
       <div style="display:flex; gap:0.4rem;">
-        <button id="${PLAYER_ID}-close" class="btn btn-ghost btn-compact" style="padding:0.1rem 0.35rem; line-height:1;">✕</button>
+        <button id="${PLAYER_ID}-close" class="btn btn-ghost btn-compact" style="padding:0.1rem 0.35rem; line-height:1;" aria-label="${t("verClose")}">${icon("close", { size: 16 })}</button>
       </div>
     </div>
     <div style="aspect-ratio:16/9; background:#000; pointer-events:auto;">

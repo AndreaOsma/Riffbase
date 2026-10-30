@@ -25,11 +25,11 @@ export const TAB_DUR_TOOLTIPS: Record<TabDur, string> = {
   f: "Semifusa",
 };
 
-/** AlphaTex beat duration token (colon prefix added by exporter). */
+const ALPHATEX_DURATION: Record<TabDur, string> = { w: "1", h: "2", q: "4", e: "8", s: "16", t: "32", f: "64" };
+
+/** AlphaTex beat duration token (colon prefix added by exporter). alphaTex only accepts numbers. */
 export function alphaTexDurationToken(dur: TabDur): string {
-  if (dur === "t") return "32";
-  if (dur === "f") return "64";
-  return dur;
+  return ALPHATEX_DURATION[dur] ?? "4";
 }
 
 export type TabTimeSig = [number, number];

@@ -1,0 +1,13 @@
+# Desktop Windows bundle — same core deps as requirements.txt minus gunicorn
+# (fork()-based, UNIX-only) plus waitress (pure-Python WSGI, cross-platform)
+# and pyinstaller itself. No transcription extras (requirements-transcription.txt) —
+# those pull in onnxruntime/librosa/numba/scikit-learn, hundreds of MB for a
+# feature most desktop users won't need; can revisit as an optional extra later.
+flask==3.1.0
+flask-limiter==3.8.0
+waitress==3.0.2
+pyinstaller==6.11.1
+# Native window instead of opening the system browser — desktop_launcher.py. Pulls in
+# PyObjC (Cocoa/WebKit) on macOS automatically; on Windows it uses the system's
+# WebView2 runtime instead, no extra PyObjC-style dependency needed there.
+pywebview==6.2.1

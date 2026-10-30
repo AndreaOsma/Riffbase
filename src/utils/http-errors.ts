@@ -2,7 +2,7 @@
  * HTTP status helpers and full-page maintenance routing for API failures.
  */
 
-import { renderMaintenancePage } from "../app/maintenance-page";
+import { isMaintenancePageActive, renderMaintenancePage } from "../app/maintenance-page";
 
 export class HttpError extends Error {
   readonly status: number;
@@ -27,7 +27,7 @@ const INFRA_404_PATH =
   /\/api\/(?:health|runtime\/features|auth\/me)(?:\?|$|\/)/i;
 
 export function isGatewayUnavailableStatus(status: number): boolean {
-  return status === 502 || status === 503 || status === 504;
+  return status === 500 || status === 502 || status === 503 || status === 504;
 }
 
 export function shouldShowMaintenanceForStatus(status: number, url: string): boolean {
@@ -36,6 +36,19 @@ export function shouldShowMaintenanceForStatus(status: number, url: string): boo
   if (isGatewayUnavailableStatus(status)) return true;
   if (status === 404 && INFRA_404_PATH.test(path)) return true;
   return false;
+}
+
+/** A fetch() that never got an HTTP response at all — DNS failure, connection
+ * refused, TLS error — the whole site is down, not just one bad request.
+ * Called from anywhere a raw network error was caught, plus the periodic
+ * health-check poller (health-watch.ts) so this fires even if the user
+ * isn't actively triggering requests when the backend goes away. */
+export function renderMaintenanceForNetworkFailure(): boolean {
+  if (isMaintenancePageActive()) return true;
+  const app = document.getElementById("app");
+  if (!app) return false;
+  renderMaintenancePage(app, "unavailable", {});
+  return true;
 }
 
 export function maybeRenderMaintenanceForHttp(status: number, url: string, detail?: string): boolean {

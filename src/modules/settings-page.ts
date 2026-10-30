@@ -1,5 +1,5 @@
 /**
- * Settings screen logic: branding, theme, advanced JSON, members, Pro grants.
+ * Settings screen logic: branding, theme, advanced JSON, members.
  */
 
 import { t } from "../i18n";
@@ -8,7 +8,7 @@ import { fetchJson } from "../utils/http";
 import { showToast } from "../utils/toast";
 import { escapeHtml } from "../utils/sanitize";
 import { buildSettingsMainViewMarkup } from "./settings-page-markup";
-import type { AdvancedSettings, BrandingSettings, BrandingVersionRow, ProGrantRow, ThemeCustom, ThemePreset } from "../types/studio";
+import type { AdvancedSettings, BrandingSettings, BrandingVersionRow, ThemeCustom, ThemePreset } from "../types/studio";
 import { syncAppearanceFromThemePreset } from "../app/appearance-mode";
 import {
   applyRuntimeBranding,
@@ -60,7 +60,10 @@ const imageInput = document.getElementById("settings-favicon-image") as HTMLInpu
 const fileInput = document.getElementById("settings-favicon-file") as HTMLInputElement | null;
 const previewEmoji = document.getElementById("settings-favicon-preview-emoji") as HTMLElement | null;
 const previewImage = document.getElementById("settings-favicon-preview-image") as HTMLImageElement | null;
+const actTypeInput = document.getElementById("settings-act-type") as HTMLSelectElement | null;
 const bandNameInput = document.getElementById("settings-band-name") as HTMLInputElement | null;
+const bandNameLabelEl = document.getElementById("settings-band-name-label") as HTMLElement | null;
+const membersCardTitleEl = document.getElementById("settings-members-card-title") as HTMLElement | null;
 const brandTitleInput = document.getElementById("settings-brand-title") as HTMLInputElement | null;
 const brandingVersionLabelInput = document.getElementById("settings-brand-version-label") as HTMLInputElement | null;
 const brandingVersionsList = document.getElementById("settings-brand-versions-list") as HTMLElement | null;
@@ -103,18 +106,16 @@ type SettingsAcl = {
   theme_editable: boolean;
   branding_identity_editable: boolean;
   advanced_editable: boolean;
-  saas_grants_editable: boolean;
 };
 let settingsAcl: SettingsAcl = {
   theme_editable: false,
   branding_identity_editable: false,
-  advanced_editable: false,
-  saas_grants_editable: false
+  advanced_editable: false
 };
 const applyBrandingAclUi = () => {
   const lockId = !settingsAcl.branding_identity_editable;
   const lockTheme = !settingsAcl.theme_editable;
-  [bandNameInput, brandTitleInput, emojiInput, imageInput, fileInput].forEach((el) => {
+  [actTypeInput, bandNameInput, brandTitleInput, emojiInput, imageInput, fileInput].forEach((el) => {
     if (el) el.disabled = lockId;
   });
   document.getElementById("btn-favicon-clear-image")?.toggleAttribute("disabled", lockId);
@@ -166,7 +167,7 @@ const renderBrandingVersions = (rows: BrandingVersionRow[]) => {
 const loadBrandingVersions = async () => {
   if (!brandingVersionsList) return;
   try {
-    const rows = await fetchJson<BrandingVersionRow[]>(`${API_SETTINGS}/branding/versions`, { credentials: "same-origin" });
+    const rows = await fetchJson<BrandingVersionRow[]>(`${API_SETTINGS}/branding/versions`, { credentials: "include" });
     renderBrandingVersions(Array.isArray(rows) ? rows : []);
   } catch {
     brandingVersionsList.innerHTML = `<p style="margin:0; color:var(--muted);">${t("settingsIdentityVersioningLoadFail")}</p>`;
@@ -187,6 +188,12 @@ const refreshPreview = () => {
     }
   }
 };
+const applyActTypeCopy = (actType: string) => {
+  const solo = actType === "solo";
+  if (bandNameLabelEl) bandNameLabelEl.textContent = solo ? t("settingsArtistName") : t("settingsBandName");
+  if (bandNameInput) bandNameInput.placeholder = solo ? t("settingsPlaceholderArtist") : t("settingsPlaceholderBand");
+  if (membersCardTitleEl) membersCardTitleEl.textContent = solo ? t("menuMembersSolo") : t("menuMembers");
+};
 const previewIdentityFields = () => {
   if (!settingsAcl.branding_identity_editable) return;
   const title = (brandTitleInput?.value || "").trim();
@@ -197,7 +204,10 @@ const previewIdentityFields = () => {
   if (dashboardBandName) dashboardBandName.textContent = name || runtimeBranding.bandName;
 };
 
-fetchJson<BrandingSettings>(`${API_SETTINGS}/branding`, { credentials: "same-origin" }).then((settings) => {
+fetchJson<BrandingSettings>(`${API_SETTINGS}/branding`, { credentials: "include" }).then((settings) => {
+  const actType = settings.act_type === "solo" ? "solo" : "band";
+  if (actTypeInput) actTypeInput.value = actType;
+  applyActTypeCopy(actType);
   if (bandNameInput) bandNameInput.value = String(settings.band_name || "").trim() || runtimeBranding.bandName;
   if (brandTitleInput) brandTitleInput.value = String(settings.brand_title || "").trim() || runtimeBranding.brandTitle;
   const preset = (settings.theme_preset || "dark") as ThemePreset;
@@ -210,6 +220,8 @@ fetchJson<BrandingSettings>(`${API_SETTINGS}/branding`, { credentials: "same-ori
   if (imageInput) imageInput.value = String(settings.favicon_image_url || "").trim();
   refreshPreview();
 }).catch(() => {
+  if (actTypeInput && !actTypeInput.value) actTypeInput.value = "band";
+  applyActTypeCopy(actTypeInput?.value || "band");
   if (bandNameInput && !bandNameInput.value) bandNameInput.value = runtimeBranding.bandName;
   if (brandTitleInput && !brandTitleInput.value) brandTitleInput.value = runtimeBranding.brandTitle;
   if (themePresetInput && !themePresetInput.value) themePresetInput.value = "dark";
@@ -217,6 +229,7 @@ fetchJson<BrandingSettings>(`${API_SETTINGS}/branding`, { credentials: "same-ori
   if (emojiInput && !emojiInput.value) emojiInput.value = "🎵";
   refreshPreview();
 });
+actTypeInput?.addEventListener("change", () => applyActTypeCopy(actTypeInput.value));
 bandNameInput?.addEventListener("input", previewIdentityFields);
 brandTitleInput?.addEventListener("input", previewIdentityFields);
 emojiInput?.addEventListener("input", refreshPreview);
@@ -256,6 +269,7 @@ document.getElementById("btn-branding-save")?.addEventListener("click", async ()
   const themePreset = (themePresetInput?.value || "dark") as ThemePreset;
   const themeCustom = collectCustomTheme();
   const fullPayload = {
+    act_type: actTypeInput?.value === "solo" ? "solo" : "band",
     band_name: (bandNameInput?.value || "").trim() || null,
     brand_title: (brandTitleInput?.value || "").trim() || null,
     theme_preset: themePreset,
@@ -275,10 +289,13 @@ document.getElementById("btn-branding-save")?.addEventListener("click", async ()
     const saved = await fetchJson<BrandingSettings>(`${API_SETTINGS}/branding`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      credentials: "same-origin",
+      credentials: "include",
       body: JSON.stringify(payload)
     });
     applyRuntimeBranding(runtimeBranding, saved);
+    const savedActType = saved.act_type === "solo" ? "solo" : "band";
+    if (actTypeInput) actTypeInput.value = savedActType;
+    applyActTypeCopy(savedActType);
     const savedPreset = (saved.theme_preset || themePreset) as ThemePreset;
     if (savedPreset === "light" || savedPreset === "dark") {
       syncAppearanceFromThemePreset(savedPreset);
@@ -305,7 +322,7 @@ brandingVersionSaveBtn?.addEventListener("click", async () => {
     await fetchJson(`${API_SETTINGS}/branding/versions`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      credentials: "same-origin",
+      credentials: "include",
       body: JSON.stringify({ label: label || null }),
     });
     if (brandingVersionLabelInput) brandingVersionLabelInput.value = "";
@@ -330,7 +347,7 @@ brandingVersionsList?.addEventListener("click", async (ev) => {
   try {
     const restored = await fetchJson<BrandingSettings>(`${API_SETTINGS}/branding/versions/${id}/restore`, {
       method: "POST",
-      credentials: "same-origin",
+      credentials: "include",
     });
     applyRuntimeBranding(runtimeBranding, restored);
     if (bandNameInput) bandNameInput.value = String(restored.band_name || runtimeBranding.bandName);
@@ -382,7 +399,7 @@ const applyAdvancedAclUi = () => {
 
 const loadAdvancedSettings = async () => {
   try {
-    const adv = await fetchJson<AdvancedSettings>(`${API_SETTINGS}/advanced`, { credentials: "same-origin" });
+    const adv = await fetchJson<AdvancedSettings>(`${API_SETTINGS}/advanced`, { credentials: "include" });
     if (advInputs.licRightsOwner) advInputs.licRightsOwner.value = adv.licensing?.rights_owner_default || "";
     if (advInputs.licContactEmail) advInputs.licContactEmail.value = adv.licensing?.contact_email_default || "";
     if (advInputs.licPro) advInputs.licPro.value = adv.licensing?.pro_default || "";
@@ -394,10 +411,6 @@ const loadAdvancedSettings = async () => {
     if (advInputs.roleViewerExport) advInputs.roleViewerExport.checked = adv.role_permissions?.viewer_can_export_licensing !== false;
     prevHideScores = !!adv.module_visibility?.hide_scores;
     if (advInputs.moduleHideScores) advInputs.moduleHideScores.checked = prevHideScores;
-    const grantSeatsInput = document.getElementById("grant-seats") as HTMLInputElement | null;
-    if (grantSeatsInput) {
-      grantSeatsInput.value = String(adv.saas_gifts?.default_seats || 5);
-    }
   } catch {
     showToast(t("toastAdvancedLoadFail"), "error", 1700);
   }
@@ -442,7 +455,7 @@ document.getElementById("btn-advanced-save")?.addEventListener("click", async ()
     await fetchJson(`${API_SETTINGS}/advanced`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      credentials: "same-origin",
+      credentials: "include",
       body: JSON.stringify(payload),
     });
     showToast(t("toastAdvancedSaved"), "success", 1400);
@@ -457,152 +470,17 @@ document.getElementById("btn-advanced-save")?.addEventListener("click", async ()
 
 void loadAdvancedSettings();
 
-let loadProGrantsIfPermitted: (() => void) | undefined;
-if (APP_RUNTIME === "saas") {
-  const grantsListEl = document.getElementById("pro-grants-list");
-  const grantBandKey = document.getElementById("grant-band-key") as HTMLInputElement | null;
-  const grantBandName = document.getElementById("grant-band-name") as HTMLInputElement | null;
-  const grantContactEmail = document.getElementById("grant-contact-email") as HTMLInputElement | null;
-  const grantSeats = document.getElementById("grant-seats") as HTMLInputElement | null;
-  const grantStartsAt = document.getElementById("grant-starts-at") as HTMLInputElement | null;
-  const grantEndsAt = document.getElementById("grant-ends-at") as HTMLInputElement | null;
-  const grantNote = document.getElementById("grant-note") as HTMLTextAreaElement | null;
-
-  const renderProGrants = (grants: ProGrantRow[]) => {
-    if (!grantsListEl) return;
-    if (!grants.length) {
-      grantsListEl.innerHTML = `<div class="empty-state"><strong>${t("settingsProGiftsEmptyTitle")}</strong>${t("settingsProGiftsEmptyBody")}</div>`;
-      return;
-    }
-    grantsListEl.innerHTML = grants.map((row) => {
-      const isOn = row.is_active_now ? t("settingsGrantStatusActive") : t("settingsGrantStatusInactive");
-      const dateRange = `${row.starts_at || t("settingsGrantDateToday")} → ${row.ends_at || t("settingsGrantDateNoEnd")}`;
-      return `
-        <div class="panel" style="padding:0.7rem;">
-          <div style="display:flex; justify-content:space-between; align-items:center; gap:0.6rem; flex-wrap:wrap;">
-            <div>
-              <strong>${escapeHtml(row.band_name || row.band_key)}</strong>
-              <div style="font-size:0.77rem; color:var(--muted);">${escapeHtml(row.band_key)} · ${escapeHtml(dateRange)} · ${row.seats} ${t("settingsGrantSeatsUnit")}</div>
-              <div style="font-size:0.74rem; color:${row.is_active_now ? "#8bf3b5" : "var(--muted)"};">${isOn}${row.contact_email ? ` · ${escapeHtml(row.contact_email)}` : ""}</div>
-              ${row.note ? `<div style="font-size:0.74rem; color:var(--muted); margin-top:0.3rem;">${escapeHtml(row.note)}</div>` : ""}
-            </div>
-            <div style="display:flex; gap:0.45rem;">
-              <button class="btn btn-ghost btn-compact" data-grant-toggle="${row.id}" data-active="${row.active === 1 ? "1" : "0"}">${row.active === 1 ? t("settingsGrantPause") : t("settingsGrantReactivate")}</button>
-              <button class="btn btn-ghost btn-compact" data-grant-delete="${row.id}">${t("settingsGrantDelete")}</button>
-            </div>
-          </div>
-        </div>
-      `;
-    }).join("");
-  };
-
-  const loadProGrants = async () => {
-    if (!grantsListEl) return;
-    try {
-      const grants = await fetchJson<ProGrantRow[]>("/api/saas/pro-grants", { credentials: "same-origin" });
-      renderProGrants(grants || []);
-    } catch {
-      grantsListEl.innerHTML = `<p style="color:var(--muted); margin:0;">${t("settingsProGrantsLoadError")}</p>`;
-    }
-  };
-  loadProGrantsIfPermitted = () => {
-    void loadProGrants();
-  };
-
-  document.getElementById("btn-create-pro-grant")?.addEventListener("click", async () => {
-    const bandKey = (grantBandKey?.value || "").trim().toLowerCase();
-    if (!bandKey) {
-      showToast(t("toastBandKeyRequired"), "error", 1800);
-      grantBandKey?.focus();
-      return;
-    }
-    try {
-      await fetchJson("/api/saas/pro-grants", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
-        body: JSON.stringify({
-          band_key: bandKey,
-          band_name: (grantBandName?.value || "").trim() || null,
-          contact_email: (grantContactEmail?.value || "").trim() || null,
-          seats: Number(grantSeats?.value || 5),
-          starts_at: (grantStartsAt?.value || "").trim() || null,
-          ends_at: (grantEndsAt?.value || "").trim() || null,
-          note: (grantNote?.value || "").trim() || null,
-          active: true
-        })
-      });
-      if (grantBandKey) grantBandKey.value = "";
-      if (grantBandName) grantBandName.value = "";
-      if (grantContactEmail) grantContactEmail.value = "";
-      if (grantSeats) grantSeats.value = "5";
-      if (grantStartsAt) grantStartsAt.value = "";
-      if (grantEndsAt) grantEndsAt.value = "";
-      if (grantNote) grantNote.value = "";
-      showToast(t("toastProGrantCreated"), "success", 1400);
-      await loadProGrants();
-    } catch {
-      showToast(t("toastProGrantCreateFail"), "error", 2200);
-    }
-  });
-
-  grantsListEl?.addEventListener("click", async (event) => {
-    const target = event.target as HTMLElement;
-    const toggleId = target.closest("[data-grant-toggle]") as HTMLElement | null;
-    if (toggleId) {
-      const id = Number(toggleId.dataset.grantToggle);
-      const isActive = toggleId.dataset.active === "1";
-      try {
-        await fetchJson(`/api/saas/pro-grants/${id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify({ active: !isActive })
-        });
-        showToast(!isActive ? t("toastProLicenseReactivated") : t("toastProLicensePaused"), "success", 1300);
-        await loadProGrants();
-      } catch {
-        showToast(t("toastProGrantUpdateFail"), "error", 1800);
-      }
-      return;
-    }
-    const deleteId = target.closest("[data-grant-delete]") as HTMLElement | null;
-    if (deleteId) {
-      const id = Number(deleteId.dataset.grantDelete);
-      if (!window.confirm(t("confirmDeleteProGrant"))) return;
-      try {
-        await fetchJson(`/api/saas/pro-grants/${id}`, {
-          method: "DELETE",
-          credentials: "same-origin"
-        });
-        showToast(t("toastProGrantDeleted"), "success", 1200);
-        await loadProGrants();
-      } catch {
-        showToast(t("toastProGrantDeleteFail"), "error", 1800);
-      }
-    }
-  });
-}
-
-void fetchJson<{ settings_acl?: Partial<SettingsAcl> }>(API_RUNTIME_FEATURES, { credentials: "same-origin" })
+void fetchJson<{ settings_acl?: Partial<SettingsAcl> }>(API_RUNTIME_FEATURES, { credentials: "include" })
   .then((rt) => {
     if (rt.settings_acl) {
       settingsAcl = {
         theme_editable: !!rt.settings_acl.theme_editable,
         branding_identity_editable: !!rt.settings_acl.branding_identity_editable,
-        advanced_editable: !!rt.settings_acl.advanced_editable,
-        saas_grants_editable: !!rt.settings_acl.saas_grants_editable
+        advanced_editable: !!rt.settings_acl.advanced_editable
       };
     }
     applyBrandingAclUi();
     applyAdvancedAclUi();
-    const saasPanel = document.getElementById("panel-saas-pro-grants");
-    if (saasPanel) {
-      saasPanel.style.display = APP_RUNTIME === "saas" && settingsAcl.saas_grants_editable ? "" : "none";
-    }
-    if (APP_RUNTIME === "saas" && settingsAcl.saas_grants_editable) {
-      loadProGrantsIfPermitted?.();
-    }
   })
   .catch(() => {
     applyBrandingAclUi();

@@ -3,12 +3,14 @@
  */
 
 import { listResultsCount, t } from "../i18n";
-import { API_MEMBERS } from "../config";
+import { API_INVITE_CODE, API_JOIN_REQUESTS, API_MEMBER_ME, API_MEMBERS } from "../config";
 import { fetchJson, fetchOk } from "../utils/http";
 import { formatInstrumentLabel, MEMBER_INSTRUMENT_SLUGS } from "../utils/instrument-label";
+import { avatarInnerMarkup, bindAvatarFallbacks } from "../utils/member-avatar";
 import { escapeHtml } from "../utils/sanitize";
 import { bindListShortcuts, confirmAction } from "../utils/ui";
 import type { ShowToast } from "../types/api";
+import { icon } from "../utils/icons";
 
 type MemberRow = {
   id: number;
@@ -19,6 +21,7 @@ type MemberRow = {
   role?: string | null;
   instrument?: string | null;
   instruments?: string[];
+  avatar_url?: string | null;
   active?: number;
   source?: string | null;
   last_seen_at?: string | null;
@@ -97,8 +100,8 @@ function altEmailsSectionHtml(row: MemberRow): string {
     </div>`;
 }
 
-function instrumentChipsHtml(memberId: number, instruments: string[], role: string | null | undefined): string {
-  const disabled = role !== "member" && role !== "admin";
+function instrumentChipsHtml(memberId: number, instruments: string[], canEdit: boolean): string {
+  const disabled = !canEdit;
   return MEMBER_INSTRUMENT_SLUGS.map((val) => {
     const label = formatInstrumentLabel(val);
     const active = instruments.includes(val) ? "instrument-chip--active" : "";
@@ -117,6 +120,24 @@ export const renderMembers = (container: HTMLElement, showToast: ShowToast) => {
       </div>
     </div>
     <p class="page-subtitle">${t("settingsMembersCardDesc")}</p>
+    <div id="invite-panel" class="panel" style="margin-bottom:1rem; display:none;">
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem; flex-wrap:wrap;">
+        <div>
+          <strong>${t("membersInviteCodeTitle")}</strong>
+          <p style="margin:0.2rem 0 0; font-size:0.8rem; color:var(--muted);">${t("membersInviteCodeHint")}</p>
+        </div>
+        <label style="display:flex; align-items:center; gap:0.4rem; font-size:0.85rem; white-space:nowrap;">
+          <input type="checkbox" id="invite-enabled-toggle" />
+          ${t("membersInviteEnabled")}
+        </label>
+      </div>
+      <div style="display:flex; gap:0.5rem; margin-top:0.6rem; align-items:center; flex-wrap:wrap;">
+        <input id="invite-link-input" type="text" readonly class="auth-input" style="flex:1; min-width:200px;" aria-label="${t("membersInviteLinkLabel")}" />
+        <button class="btn btn-ghost btn-compact" id="invite-copy-btn">${t("membersInviteCopyBtn")}</button>
+        <button class="btn btn-ghost btn-compact" id="invite-regenerate-btn">${t("membersInviteRegenerateBtn")}</button>
+      </div>
+      <div id="join-requests-list"></div>
+    </div>
     <div class="list-toolbar">
       <input id="members-search" type="search" placeholder="${t("membersSearchPlaceholder")}" />
       <span id="members-count" class="list-count"></span>
@@ -126,6 +147,8 @@ export const renderMembers = (container: HTMLElement, showToast: ShowToast) => {
   bindListShortcuts({ searchInputId: "members-search", createButtonId: "btn-new-member" });
 
   let members: MemberRow[] = [];
+  let currentUserId: number | null = null;
+  let currentUserIsAdmin = false;
 
   const list = document.getElementById("members-list") as HTMLElement;
 
@@ -147,16 +170,18 @@ export const renderMembers = (container: HTMLElement, showToast: ShowToast) => {
       const role = row.role || "viewer";
       const isActive = !!row.active;
       const instruments = row.instruments || [];
-      const canEditInstruments = role === "member" || role === "admin";
+      const instrumentApplicableRole = role === "member" || role === "admin";
+      const canEditInstruments =
+        instrumentApplicableRole && (currentUserIsAdmin || row.id === currentUserId);
       return `
       <div class="panel" data-member-id="${row.id}">
         <div class="member-card-header">
-          <div class="member-avatar member-avatar--${escapeHtml(role)}">${escapeHtml(memberInitials(row))}</div>
+          <div class="member-avatar member-avatar--${escapeHtml(role)}">${avatarInnerMarkup(row)}</div>
           <div class="member-identity">
             <div class="member-identity-top">
               <span class="member-display-name">${escapeHtml(row.name || row.email)}</span>
               <span class="member-status-badge member-status-badge--${isActive ? "active" : "inactive"}" data-member-status="${row.id}">
-                ${isActive ? "●" : "○"} ${isActive ? t("membersStatusActive") : t("membersStatusInactive")}
+                ${icon(isActive ? "circleDot" : "circle", { size: 12 })} ${isActive ? t("membersStatusActive") : t("membersStatusInactive")}
               </span>
             </div>
             <div class="member-email-row">
@@ -180,22 +205,22 @@ export const renderMembers = (container: HTMLElement, showToast: ShowToast) => {
           ${altEmailsSectionHtml(row)}
           <div class="member-field-row">
             <span class="member-field-label">Rol</span>
-            <select data-member-role="${row.id}" style="max-width:160px;">
+            <select data-member-role="${row.id}" style="max-width:160px;" aria-label="${escapeHtml(t("membersRoleFor", { name: row.name || row.email }))}">
               <option value="viewer"  ${role === "viewer"  ? "selected" : ""}>${t("membersRoleViewer")}</option>
               <option value="member"  ${role === "member"  ? "selected" : ""}>${t("membersRoleMember")}</option>
               <option value="admin"   ${role === "admin"   ? "selected" : ""}>${t("membersRoleAdmin")}</option>
               <option value="manager" ${role === "manager" ? "selected" : ""}>${t("membersRoleManager")}</option>
             </select>
           </div>
-          <div class="member-field-row" style="${canEditInstruments ? "" : "opacity:0.45;"}">
+          <div class="member-field-row">
             <span class="member-field-label">${escapeHtml(t("membersInstruments"))}</span>
             <div class="instrument-chips" data-member-chips="${row.id}">
-              ${instrumentChipsHtml(row.id, instruments, role)}
+              ${instrumentChipsHtml(row.id, instruments, canEditInstruments)}
             </div>
           </div>
           <div style="margin-top:0.4rem; padding-top:0.4rem; border-top:1px solid rgba(128,128,128,0.08);">
             <span style="font-size:0.68rem; color:var(--muted); display:flex; align-items:center; gap:0.3rem;">
-              <span style="opacity:0.45; font-size:0.72rem;">◷</span>
+              <span style="opacity:0.6; line-height:0;">${icon("clock", { size: 12 })}</span>
               ${escapeHtml(t("membersMetaLine", { seen: formatLastSeen(row.last_seen_at) }))}
             </span>
           </div>
@@ -203,10 +228,11 @@ export const renderMembers = (container: HTMLElement, showToast: ShowToast) => {
 
         <div class="member-actions">
           <button class="btn btn-ghost btn-compact" data-member-toggle="${row.id}">${isActive ? t("membersDeactivate") : t("membersActivate")}</button>
-          <button class="btn btn-ghost btn-compact" data-member-delete="${row.id}" style="color:#ff9f9f;">${t("membersDeleteBtn")}</button>
+          <button class="btn btn-danger btn-compact" data-member-delete="${row.id}">${t("membersDeleteBtn")}</button>
         </div>
       </div>`;
     }).join("");
+    bindAvatarFallbacks(list);
   };
 
   // ---------------------------------------------------------------------------
@@ -256,7 +282,7 @@ export const renderMembers = (container: HTMLElement, showToast: ShowToast) => {
       await fetchOk(`${API_MEMBERS}/${memberId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
+        credentials: "include",
         body: JSON.stringify({ alt_emails: next }),
       });
       target.alt_emails = next;
@@ -317,7 +343,7 @@ export const renderMembers = (container: HTMLElement, showToast: ShowToast) => {
         await fetchOk(`${API_MEMBERS}/${memberId}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          credentials: "same-origin",
+          credentials: "include",
           body: JSON.stringify({ instruments }),
         });
         showToast(t("toastMemberInstrumentUpdated"), "success", 1200);
@@ -340,7 +366,7 @@ export const renderMembers = (container: HTMLElement, showToast: ShowToast) => {
       });
       if (!ok) return;
       try {
-        await fetchOk(`${API_MEMBERS}/${id}`, { method: "DELETE", credentials: "same-origin" });
+        await fetchOk(`${API_MEMBERS}/${id}`, { method: "DELETE", credentials: "include" });
         showToast(t("toastMemberDeleted"), "success", 1200);
         void loadMembers();
       } catch {
@@ -359,7 +385,7 @@ export const renderMembers = (container: HTMLElement, showToast: ShowToast) => {
         await fetchOk(`${API_MEMBERS}/${id}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          credentials: "same-origin",
+          credentials: "include",
           body: JSON.stringify({ active: nextActive }),
         });
         showToast(t("toastMemberStatusUpdated"), "success", 1200);
@@ -368,7 +394,7 @@ export const renderMembers = (container: HTMLElement, showToast: ShowToast) => {
         const badge = list.querySelector<HTMLElement>(`[data-member-status="${id}"]`);
         if (badge) {
           badge.className = `member-status-badge member-status-badge--${nextActive ? "active" : "inactive"}`;
-          badge.textContent = `${nextActive ? "●" : "○"} ${nextActive ? t("membersStatusActive") : t("membersStatusInactive")}`;
+          badge.innerHTML = `${icon(nextActive ? "circleDot" : "circle", { size: 12 })} ${escapeHtml(nextActive ? t("membersStatusActive") : t("membersStatusInactive"))}`;
         }
         toggleBtn.textContent = nextActive ? t("membersDeactivate") : t("membersActivate");
       } catch {
@@ -393,7 +419,7 @@ export const renderMembers = (container: HTMLElement, showToast: ShowToast) => {
         await fetchOk(`${API_MEMBERS}/${id}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          credentials: "same-origin",
+          credentials: "include",
           body: JSON.stringify({ role: nextRole }),
         });
         showToast(t("toastRoleUpdated"), "success", 1200);
@@ -437,7 +463,7 @@ export const renderMembers = (container: HTMLElement, showToast: ShowToast) => {
         await fetchOk(`${API_MEMBERS}/${id}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          credentials: "same-origin",
+          credentials: "include",
           body: JSON.stringify({ name: nextName || null }),
         });
         showToast(t("toastMemberNameUpdated"), "success", 1200);
@@ -445,9 +471,9 @@ export const renderMembers = (container: HTMLElement, showToast: ShowToast) => {
         // Update display name in header
         const nameSpan = list.querySelector<HTMLElement>(`[data-member-id="${id}"] .member-display-name`);
         if (nameSpan) nameSpan.textContent = nextName || target.email;
-        // Update avatar initials
+        // Update avatar initials (only when there's no photo — a real avatar_url doesn't change here)
         const avatar = list.querySelector<HTMLElement>(`[data-member-id="${id}"] .member-avatar`);
-        if (avatar) avatar.textContent = memberInitials(target);
+        if (avatar && !target.avatar_url) avatar.textContent = memberInitials(target);
       } catch {
         showToast(t("toastMemberNameUpdateFail"), "error", 1700);
         nameInput.value = prevName;
@@ -474,8 +500,15 @@ export const renderMembers = (container: HTMLElement, showToast: ShowToast) => {
   // ---------------------------------------------------------------------------
   const loadMembers = async () => {
     try {
-      const rows = await fetchJson<MemberRow[]>(API_MEMBERS, { credentials: "same-origin" });
+      const [rows, me] = await Promise.all([
+        fetchJson<MemberRow[]>(API_MEMBERS, { credentials: "include" }),
+        fetchJson<{ id: number; role?: string | null }>(API_MEMBER_ME, { credentials: "include" }).catch(
+          () => null,
+        ),
+      ]);
       members = rows || [];
+      currentUserId = me?.id ?? null;
+      currentUserIsAdmin = me?.role === "admin";
       renderRows(members);
     } catch {
       list.innerHTML = `<p style="color:var(--muted);">${t("membersLoadError")}</p>`;
@@ -500,13 +533,13 @@ export const renderMembers = (container: HTMLElement, showToast: ShowToast) => {
             <option value="admin">${t("membersRoleAdmin")}</option>
             <option value="manager">${t("membersRoleManager")}</option>
           </select>
-          <div>
+          <div ${currentUserIsAdmin ? "" : 'style="display:none;"'}>
             <div style="font-size:0.75rem; color:var(--muted); margin-bottom:0.35rem;">${t("membersInstruments")}</div>
             <div class="instrument-chips" id="modal-instrument-chips">
               ${MEMBER_INSTRUMENT_SLUGS.map((val) => `<button type="button" class="instrument-chip" data-instrument="${val}">${escapeHtml(formatInstrumentLabel(val))}</button>`).join("")}
             </div>
           </div>
-          <p id="modal-member-error" style="display:none; margin:0; font-size:0.78rem; color:#ff9f9f;">${t("membersEmailRequired")}</p>
+          <p id="modal-member-error" style="display:none; margin:0; font-size:0.78rem; color:var(--danger);">${t("membersEmailRequired")}</p>
         </div>
         <div style="display:flex; justify-content:flex-end; gap:0.5rem; margin-top:1rem;">
           <button class="btn btn-ghost" id="modal-cancel">${t("sessionsCancel")}</button>
@@ -530,16 +563,20 @@ export const renderMembers = (container: HTMLElement, showToast: ShowToast) => {
       if (chip && !chip.disabled) chip.classList.toggle("instrument-chip--active");
     });
 
-    // Role change → enable/disable chips in modal
-    overlay.querySelector("#modal-member-role")?.addEventListener("change", (ev) => {
-      const sel = ev.target as HTMLSelectElement;
-      const canEdit = sel.value === "member" || sel.value === "admin";
+    // Role → enable/disable chips in modal (instruments only apply to
+    // member/admin roles) — synced on open too, not just on change, so the
+    // default selected role's state is correct from the start.
+    const syncModalChipsToRole = () => {
+      const sel = overlay.querySelector<HTMLSelectElement>("#modal-member-role");
+      const canEdit = sel?.value === "member" || sel?.value === "admin";
       overlay.querySelectorAll<HTMLButtonElement>("#modal-instrument-chips .instrument-chip").forEach((c) => {
         c.disabled = !canEdit;
         c.classList.toggle("instrument-chip--disabled", !canEdit);
         if (!canEdit) c.classList.remove("instrument-chip--active");
       });
-    });
+    };
+    overlay.querySelector("#modal-member-role")?.addEventListener("change", syncModalChipsToRole);
+    if (currentUserIsAdmin) syncModalChipsToRole();
 
     overlay.querySelector("#modal-create")?.addEventListener("click", async () => {
       const emailEl = overlay.querySelector<HTMLInputElement>("#modal-member-email");
@@ -564,7 +601,7 @@ export const renderMembers = (container: HTMLElement, showToast: ShowToast) => {
         await fetchOk(API_MEMBERS, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          credentials: "same-origin",
+          credentials: "include",
           body: JSON.stringify({ email, name: name || null, role, instruments }),
         });
         showToast(t("toastMemberCreated"), "success", 1200);
@@ -584,5 +621,127 @@ export const renderMembers = (container: HTMLElement, showToast: ShowToast) => {
   document.getElementById("members-search")?.addEventListener("input", () => { renderRows(members); });
   document.getElementById("btn-new-member")?.addEventListener("click", openNewMemberModal);
 
+  // ---------------------------------------------------------------------------
+  // Invite code + join requests (admin/manager only — backend hides the
+  // panel for everyone else by rejecting the GET, we just hide it in turn)
+  // ---------------------------------------------------------------------------
+  const loadJoinRequests = async () => {
+    const host = document.getElementById("join-requests-list") as HTMLElement | null;
+    if (!host) return;
+    try {
+      const requests = await fetchJson<
+        Array<{ id: number; email: string; name: string | null; instruments: string[]; requested_at: string }>
+      >(API_JOIN_REQUESTS, { credentials: "include" });
+      if (!requests.length) {
+        host.innerHTML = "";
+        return;
+      }
+      host.innerHTML = `
+        <div style="margin-top:0.8rem; padding-top:0.8rem; border-top:1px solid rgba(128,128,128,0.12);">
+          <strong style="font-size:0.85rem;">${t("membersJoinRequestsTitle", { n: requests.length })}</strong>
+          <div class="stack" style="gap:0.5rem; margin-top:0.5rem;">
+            ${requests
+              .map(
+                (r) => `
+              <div class="panel" style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem; flex-wrap:wrap; padding:0.6rem 0.8rem;">
+                <div>
+                  <div style="font-weight:600;">${escapeHtml(r.name || r.email)}</div>
+                  <div style="font-size:0.78rem; color:var(--muted);">${escapeHtml(r.email)}${
+                    r.instruments.length
+                      ? " · " + r.instruments.map((i) => escapeHtml(formatInstrumentLabel(i))).join(", ")
+                      : ""
+                  }</div>
+                </div>
+                <div style="display:flex; gap:0.4rem;">
+                  <button class="btn btn-primary btn-compact" data-approve-request="${r.id}">${t("membersJoinApprove")}</button>
+                  <button class="btn btn-ghost btn-compact" data-reject-request="${r.id}">${t("membersJoinReject")}</button>
+                </div>
+              </div>`,
+              )
+              .join("")}
+          </div>
+        </div>`;
+    } catch {
+      host.innerHTML = "";
+    }
+  };
+
+  const loadInvitePanel = async () => {
+    const panel = document.getElementById("invite-panel") as HTMLElement | null;
+    if (!panel) return;
+    try {
+      const info = await fetchJson<{ code: string; enabled: boolean }>(API_INVITE_CODE, { credentials: "include" });
+      panel.style.display = "block";
+      const linkInput = document.getElementById("invite-link-input") as HTMLInputElement;
+      const toggle = document.getElementById("invite-enabled-toggle") as HTMLInputElement;
+      linkInput.value = `${window.location.origin}/?view=join&code=${info.code}`;
+      toggle.checked = info.enabled;
+      void loadJoinRequests();
+    } catch {
+      panel.style.display = "none";
+    }
+  };
+
+  document.getElementById("invite-enabled-toggle")?.addEventListener("change", async (e) => {
+    const checked = (e.target as HTMLInputElement).checked;
+    try {
+      await fetchOk(API_INVITE_CODE, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ enabled: checked }),
+      });
+    } catch {
+      showToast(t("membersLoadError"), "error", 1800);
+    }
+  });
+
+  document.getElementById("invite-copy-btn")?.addEventListener("click", () => {
+    const input = document.getElementById("invite-link-input") as HTMLInputElement | null;
+    if (!input) return;
+    input.select();
+    navigator.clipboard?.writeText(input.value).then(
+      () => showToast(t("membersInviteCopied"), "success", 1200),
+      () => {},
+    );
+  });
+
+  document.getElementById("invite-regenerate-btn")?.addEventListener("click", async () => {
+    const ok = await confirmAction({ message: t("membersInviteRegenerateConfirm"), danger: true });
+    if (!ok) return;
+    try {
+      const res = await fetchJson<{ code: string }>(`${API_INVITE_CODE}/regenerate`, {
+        method: "POST",
+        credentials: "include",
+      });
+      const input = document.getElementById("invite-link-input") as HTMLInputElement | null;
+      if (input) input.value = `${window.location.origin}/?view=join&code=${res.code}`;
+      showToast(t("membersInviteRegenerated"), "success", 1200);
+    } catch {
+      showToast(t("membersLoadError"), "error", 1800);
+    }
+  });
+
+  document.getElementById("join-requests-list")?.addEventListener("click", async (e) => {
+    const approveBtn = (e.target as HTMLElement).closest("[data-approve-request]") as HTMLButtonElement | null;
+    const rejectBtn = (e.target as HTMLElement).closest("[data-reject-request]") as HTMLButtonElement | null;
+    const btn = approveBtn || rejectBtn;
+    if (!btn) return;
+    const rid = approveBtn?.dataset.approveRequest || rejectBtn?.dataset.rejectRequest;
+    if (!rid) return;
+    const action = approveBtn ? "approve" : "reject";
+    btn.disabled = true;
+    try {
+      await fetchOk(`${API_JOIN_REQUESTS}/${rid}/${action}`, { method: "POST", credentials: "include" });
+      showToast(action === "approve" ? t("membersJoinApproved") : t("membersJoinRejected"), "success", 1200);
+      void loadJoinRequests();
+      if (action === "approve") void loadMembers();
+    } catch {
+      showToast(t("membersLoadError"), "error", 1800);
+      btn.disabled = false;
+    }
+  });
+
   void loadMembers();
+  void loadInvitePanel();
 };

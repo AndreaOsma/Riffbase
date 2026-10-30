@@ -7,6 +7,7 @@ import {
   applyScoreZoom,
   clearLoop,
   openTeleprompter,
+  playCountIn,
   refreshRehearsalControls,
   setLoopA,
   setLoopB,
@@ -20,6 +21,13 @@ import type { TabEditorCanvas } from "../osmd/TabEditorCanvas";
 import { bindScoreOverlayToggles, refreshAlphaTabControls } from "./notation-view";
 
 function stepCanvasMeasure(delta: number): void {
+  const doc = RS.scoreDocEditor;
+  if (doc) {
+    const next = Math.max(1, Math.min(doc.getMeasureCount(), doc.getEditorStatus().measure + delta));
+    doc.goToMeasure(next);
+    updateMeasureDisplay(next);
+    return;
+  }
   const editor = RS.tabCanvasEditor as TabEditorCanvas | null;
   if (!editor) {
     updateMeasureDisplay(
@@ -49,7 +57,15 @@ function updateSpeedUI(speed: number): void {
 
 /** Zoom, measure navigation, live mode, click / BPM, teleprompter. */
 export function registerScoreRehearsalTransportListeners(): void {
-  const hp = () => RS.wavesurfer?.playPause();
+  const hp = () => {
+    const ws = RS.wavesurfer;
+    if (!ws) return;
+    if (ws.isPlaying() || RS.songCountInBeats <= 0) {
+      void ws.playPause();
+      return;
+    }
+    playCountIn(RS.rehearsalBpm, RS.songCountInBeats, () => void ws.play());
+  };
   document.getElementById("btn-play")?.addEventListener("click", hp);
   bindScoreOverlayToggles();
   document.getElementById("btn-prev-measure")?.addEventListener("click", () => stepCanvasMeasure(-1));
@@ -91,60 +107,6 @@ export function registerScoreRehearsalTransportListeners(): void {
         stopMetronome(btn);
         startMetronome(btn);
       }
-    }
-  });
-
-  // --- AlphaTab: speed buttons ---
-  document.querySelectorAll<HTMLButtonElement>(".at-speed-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const speed = parseFloat(btn.dataset.speed ?? "1");
-      if (!isNaN(speed)) RS.atRenderer?.setPlaybackSpeed(speed);
-      document.querySelectorAll<HTMLButtonElement>(".at-speed-btn").forEach((b) => {
-        b.classList.replace("btn-primary", "btn-ghost");
-        b.classList.add("btn-ghost");
-      });
-      btn.classList.replace("btn-ghost", "btn-primary");
-    });
-  });
-
-  // --- AlphaTab: A-B loop ---
-  document.getElementById("btn-at-loop-set")?.addEventListener("click", () => {
-    const startEl = document.getElementById("at-loop-start") as HTMLInputElement | null;
-    const endEl = document.getElementById("at-loop-end") as HTMLInputElement | null;
-    const start = parseInt(startEl?.value ?? "0", 10);
-    const end = parseInt(endEl?.value ?? "0", 10);
-    if (!start || !end || start >= end || !RS.atRenderer) return;
-    const ok = RS.atRenderer.setPlaybackRange(start, end);
-    if (!ok) return;
-    const clearBtn = document.getElementById("btn-at-loop-clear");
-    const setBtn = document.getElementById("btn-at-loop-set");
-    if (clearBtn) clearBtn.style.display = "";
-    if (setBtn) { setBtn.classList.replace("btn-ghost", "btn-primary"); setBtn.style.color = "var(--accent)"; }
-  });
-
-  document.getElementById("btn-at-loop-clear")?.addEventListener("click", () => {
-    RS.atRenderer?.clearPlaybackRange();
-    const clearBtn = document.getElementById("btn-at-loop-clear");
-    const setBtn = document.getElementById("btn-at-loop-set");
-    if (clearBtn) clearBtn.style.display = "none";
-    if (setBtn) { setBtn.classList.replace("btn-primary", "btn-ghost"); setBtn.style.color = ""; }
-  });
-
-  // --- AlphaTab: track mute / solo (event delegation on container) ---
-  document.getElementById("at-track-list")?.addEventListener("click", (e) => {
-    const target = e.target as HTMLElement;
-    const trackIdx = parseInt(target.dataset.trackIdx ?? "-1", 10);
-    if (trackIdx < 0 || !RS.atRenderer) return;
-    if (target.classList.contains("at-mute-btn")) {
-      const nowMuted = !RS.atRenderer.isMuted(trackIdx);
-      RS.atRenderer.muteTrack(trackIdx, nowMuted);
-      target.classList.toggle("btn-primary", nowMuted);
-      target.classList.toggle("btn-ghost", !nowMuted);
-    } else if (target.classList.contains("at-solo-btn")) {
-      const nowSoloed = !RS.atRenderer.isSoloed(trackIdx);
-      RS.atRenderer.soloTrack(trackIdx, nowSoloed);
-      target.classList.toggle("btn-primary", nowSoloed);
-      target.classList.toggle("btn-ghost", !nowSoloed);
     }
   });
 

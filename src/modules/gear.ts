@@ -55,7 +55,7 @@ export const renderGear = async (container: HTMLElement) => {
     listEl.querySelectorAll(".btn-gear-delete").forEach(btn => {
       btn.addEventListener("click", async () => {
         const id = Number((btn as HTMLElement).dataset.id);
-        await fetchOk(`${API_GEAR}/${id}`, { method: "DELETE", credentials: "same-origin" });
+        await fetchOk(`${API_GEAR}/${id}`, { method: "DELETE", credentials: "include" });
         const updated = items.filter(i => i.id !== id);
         renderList(updated);
       });
@@ -63,7 +63,7 @@ export const renderGear = async (container: HTMLElement) => {
   };
 
   try {
-    const items = await fetchJson<GearItem[]>(API_GEAR, { credentials: "same-origin" });
+    const items = await fetchJson<GearItem[]>(API_GEAR, { credentials: "include" });
     renderList(items);
   } catch {
     listEl.innerHTML = `<p class="label-error">${t("gearLoadError")}</p>`;
@@ -76,7 +76,7 @@ export const renderGear = async (container: HTMLElement) => {
     try {
       await fetchOk(API_GEAR, {
         method: "POST",
-        credentials: "same-origin",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           title,
@@ -87,7 +87,7 @@ export const renderGear = async (container: HTMLElement) => {
       titleInput.value = "";
       descInput.value = "";
       imageInput.value = "";
-      const items = await fetchJson<GearItem[]>(API_GEAR, { credentials: "same-origin" });
+      const items = await fetchJson<GearItem[]>(API_GEAR, { credentials: "include" });
       renderList(items);
     } finally {
       addBtn.disabled = false;

@@ -105,14 +105,14 @@ export const renderSocials = (container: HTMLElement, showToast: ShowToast) => {
     let feed: SocialFeedResponse;
     try {
       [status, feed] = await Promise.all([
-        fetchJson<InstagramStatus>(API_INSTAGRAM_STATUS, { credentials: "same-origin" }),
-        fetchJson<SocialFeedResponse>(API_SOCIALS_FEED, { credentials: "same-origin" }),
+        fetchJson<InstagramStatus>(API_INSTAGRAM_STATUS, { credentials: "include" }),
+        fetchJson<SocialFeedResponse>(API_SOCIALS_FEED, { credentials: "include" }),
       ]);
     } catch {
       container.innerHTML = `
+        <div class="page-header"><h1>${t("socialsTitle")}</h1></div>
         <section class="panel socials-panel">
-          <h1 style="margin-top:0;">${t("socialsTitle")}</h1>
-          <p class="label-muted">${t("socialsLoadError")}</p>
+          <p class="label-muted" role="alert">${t("socialsLoadError")}</p>
         </section>`;
       return;
     }
@@ -168,13 +168,11 @@ export const renderSocials = (container: HTMLElement, showToast: ShowToast) => {
         : "";
 
     container.innerHTML = `
+    <div class="page-header page-header--stacked">
+      <h1>${t("socialsTitle")}</h1>
+      <p class="page-subtitle">${t("socialsSubtitle")}</p>
+    </div>
     <section class="panel socials-panel">
-      <header class="socials-header">
-        <div>
-          <h1 style="margin-top:0;">${t("socialsTitle")}</h1>
-          <p class="socials-subtitle">${t("socialsSubtitle")}</p>
-        </div>
-      </header>
       ${setupHint}
       ${connectHero}
       ${memberHint}
@@ -190,7 +188,7 @@ export const renderSocials = (container: HTMLElement, showToast: ShowToast) => {
       if (!window.confirm(t("socialsDisconnectConfirm"))) return;
       disconnectBtn.disabled = true;
       try {
-        await fetchJson(API_INSTAGRAM_DISCONNECT, { method: "POST", credentials: "same-origin" });
+        await fetchJson(API_INSTAGRAM_DISCONNECT, { method: "POST", credentials: "include" });
         showToast(t("socialsDisconnectedToast"), "info", 2200);
         await draw();
       } catch (e) {

@@ -2,7 +2,7 @@
  * Small fetch helpers: JSON parsing, error message extraction, same-origin defaults.
  */
 
-import { HttpError, maybeRenderMaintenanceForHttp } from "./http-errors";
+import { HttpError, maybeRenderMaintenanceForHttp, renderMaintenanceForNetworkFailure } from "./http-errors";
 
 type ErrorBody = {
   error?: unknown;
@@ -52,9 +52,50 @@ function failResponse(url: string, status: number, text: string): never {
   throw new HttpError(message, status, url);
 }
 
+const DEFAULT_TIMEOUT_MS = 15_000;
+
+/**
+ * A hung connection (server not responding, network stall) otherwise awaits
+ * forever — no default browser timeout kicks in. During SPA boot that meant
+ * blowing past index.html's 20s watchdog and showing its raw, untranslated
+ * fallback instead of the app's own (nicer, retryable) boot-error screen.
+ * Doesn't override a caller-supplied `signal` — none of the current call
+ * sites pass one, and honoring it if they do is simpler than composing two.
+ */
+async function fetchWithTimeout(
+  input: RequestInfo | URL,
+  init: RequestInit | undefined,
+  timeoutMs: number,
+): Promise<Response> {
+  // "include" is a strict superset of "same-origin" (sends the session cookie always,
+  // not only when the request happens to be same-origin) — a no-op for the Docker/
+  // desktop deployments, where the request already is same-origin, and required for
+  // the embedded native builds, where the WKWebView origin (capacitor://localhost)
+  // differs from the local backend's (http://127.0.0.1:<port>). Callers can still
+  // override via init.credentials if a specific call ever needs "omit".
+  const withCredentials = { credentials: "include" as const, ...init };
+  try {
+    if (withCredentials.signal) return await fetch(input, withCredentials);
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      return await fetch(input, { ...withCredentials, signal: ctrl.signal });
+    } finally {
+      window.clearTimeout(timer);
+    }
+  } catch (err) {
+    // fetch() itself threw — DNS failure, connection refused, TLS error, or
+    // our own timeout abort above: no HTTP response came back at all, so
+    // there's no status code for maybeRenderMaintenanceForHttp to check.
+    // The whole site is unreachable, not just this one request.
+    renderMaintenanceForNetworkFailure();
+    throw err;
+  }
+}
+
 export async function fetchJson<T>(input: RequestInfo | URL, init?: RequestInit): Promise<T> {
   const url = requestUrl(input);
-  const response = await fetch(input, init);
+  const response = await fetchWithTimeout(input, init, DEFAULT_TIMEOUT_MS);
   const text = await response.text();
   if (!response.ok) {
     failResponse(url, response.status, text);
@@ -64,7 +105,7 @@ export async function fetchJson<T>(input: RequestInfo | URL, init?: RequestInit)
 
 export async function fetchText(input: RequestInfo | URL, init?: RequestInit): Promise<string> {
   const url = requestUrl(input);
-  const response = await fetch(input, init);
+  const response = await fetchWithTimeout(input, init, DEFAULT_TIMEOUT_MS);
   if (!response.ok) {
     const text = await response.text();
     failResponse(url, response.status, text);
@@ -74,7 +115,7 @@ export async function fetchText(input: RequestInfo | URL, init?: RequestInit): P
 
 export async function fetchOk(input: RequestInfo | URL, init?: RequestInit): Promise<void> {
   const url = requestUrl(input);
-  const response = await fetch(input, init);
+  const response = await fetchWithTimeout(input, init, DEFAULT_TIMEOUT_MS);
   if (!response.ok) {
     const text = await response.text();
     failResponse(url, response.status, text);

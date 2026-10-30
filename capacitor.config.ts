@@ -13,6 +13,9 @@ const config: CapacitorConfig = {
     contentInset: "automatic",
     useSwiftPackageManager: true,
   },
+  android: {
+    allowMixedContent: remoteUrl.startsWith("http://"),
+  },
   server: remoteUrl
     ? {
         url: remoteUrl,

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import csv
+import hmac
 import io
 import json
 import logging
@@ -11,31 +12,34 @@ import secrets
 import sqlite3
 import zipfile
 from datetime import datetime, timedelta, timezone
+from urllib.parse import unquote
 
 from flask import Flask, Response, abort, jsonify, request
 from flask_limiter import Limiter
+from werkzeug.security import generate_password_hash
 
+from modules.extensions import extension_features, register_extension_routes
+from modules.band_directory import fetch_band_directory
+from modules.feedback import create_gitea_issue, send_feedback_email
 from modules.member_alt_emails import fetch_alt_emails_map, replace_member_alt_emails
 from modules.auth import (
     count_active_admins,
     get_current_member,
     history_author_from_request,
-    is_grant_active_now,
     normalize_role,
     require_active_non_viewer,
+    require_admin_manager_or_bootstrap_settings,
     require_admin_or_bootstrap_settings,
     require_admin_or_manager,
-    require_saas_pro_grants_operator,
     resolve_history_author_display,
+    send_member_invite_email,
     settings_acl_for_request,
     upsert_member,
-    validate_band_key,
     validate_optional_email,
 )
 from modules.constants import (
     NATIVE_AUTH_ENABLED,
     APP_RUNTIME,
-    BILLING_ENABLED,
     DB_PATH,
     ICAL_CALNAME,
     ICAL_PRODID,
@@ -45,6 +49,9 @@ from modules.constants import (
     MAX_AUDIO_UPLOAD_BYTES,
     MAX_FAVICON_BYTES,
     MAX_FAVICON_DATA_URL_CHARS,
+    MAX_FEEDBACK_IMAGE_BYTES,
+    MAX_FEEDBACK_IMAGE_DATA_URL_CHARS,
+    MAX_FEEDBACK_IMAGES,
     MAX_IMAGE_BYTES,
     MAX_IMAGE_DATA_URL_CHARS,
     MAX_MUSICXML_BYTES,
@@ -57,6 +64,7 @@ from modules.constants import (
     SAAS_CONTROL_PLANE,
     SAAS_PORTAL_ENABLED,
     RIFFBASE_BAND_NAME,
+    RIFFBASE_PUBLIC_URL,
     RIFFBASE_BAND_SKIN,
 )
 from modules.audio_to_musicxml import transcribe_audio_to_musicxml
@@ -66,7 +74,7 @@ from modules.transcription_jobs import (
     release_job_slot,
     try_acquire_job_slot,
 )
-from modules.db import db, now_iso, set_setting
+from modules.db import db, get_setting, now_iso, set_setting
 from modules.ical import (
     build_place_location_lookup,
     ical_escape,
@@ -75,7 +83,7 @@ from modules.ical import (
     validate_event_times,
 )
 from modules.pdf_utils import build_simple_legal_pdf, wrap_pdf_line
-from modules.settings_io import read_advanced_settings, read_branding_settings
+from modules.settings_io import parse_setting_bool, read_advanced_settings, read_branding_settings
 from modules.member_contributions import list_member_song_contributions
 from modules.timeline import list_timeline_events
 from modules.videoclips_io import (
@@ -90,6 +98,7 @@ from modules.videoclips_io import (
     parse_videoclip_links,
 )
 from modules.registration_bundle import build_registration_zip, normalize_registration_authors_json
+from modules import score_docs
 from modules.song_duration import patch_song_duration_from_track_score
 from modules.tone_assets_io import (
     build_tone_pack_zip,
@@ -118,7 +127,6 @@ from modules.validation import (
 
 def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> None:
     from routes.auth import register_auth_routes
-    from routes.billing import register_billing_routes
     from routes.fleet import register_fleet_routes
     from routes.google_drive import register_google_drive_routes
     from routes.instagram import register_instagram_routes
@@ -126,7 +134,7 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
 
     register_auth_routes(app, limiter)
     register_instagram_routes(app, limiter, logger)
-    register_billing_routes(app, limiter, logger)
+    register_extension_routes(app, limiter, logger)
     register_organization_routes(app, limiter, logger)
     register_fleet_routes(app, limiter, logger)
     register_google_drive_routes(app, limiter, logger)
@@ -284,12 +292,21 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
         }
         return payload
 
-    def require_member_or_admin_for_member_instrument() -> None:
+    def require_own_or_admin_for_member_instrument(target_member_id: int | None) -> None:
+        """The admin can edit anyone's instruments; anyone else who isn't
+        read-only can only edit their own. target_member_id=None (a brand
+        new member being created by someone else) has no "own" to fall back
+        to, so only an admin may preset instruments there."""
         member = get_current_member()
         if not member or int(member["active"] or 0) != 1:
             abort(403, description="active member role required")
-        if str(member["role"] or "").strip().lower() not in {"member", "admin"}:
-            abort(403, description="only member/admin can manage member instruments")
+        role = str(member["role"] or "").strip().lower()
+        if role == "admin":
+            return
+        if role == "viewer":
+            abort(403, description="read-only member cannot manage instruments")
+        if target_member_id is None or int(member["id"]) != int(target_member_id):
+            abort(403, description="you can only manage your own instruments")
 
     def ensure_default_arrangement(conn: sqlite3.Connection, sid: int) -> sqlite3.Row:
         row = conn.execute(
@@ -391,10 +408,10 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
     def api_runtime_features():
         features = (
             {
-                "billing": BILLING_ENABLED,
                 "saas_portal": SAAS_PORTAL_ENABLED,
                 "multitenancy": MULTITENANCY_ENABLED,
                 "control_plane": SAAS_CONTROL_PLANE,
+                **extension_features(),
             }
             if APP_RUNTIME == "saas"
             else {}
@@ -409,10 +426,37 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
                 from modules.entitlements import read_entitlements
 
                 entitlements = read_entitlements(conn)
+        # Live cross-instance lookup takes priority over the static setting
+        # (that setting is now mostly a manual/self-hosted fallback) — an
+        # accepted riffbase.org email's set of bands can change any time it
+        # creates another one, no admin action needed to keep this in sync.
+        band_switcher = branding.get("band_switcher", [])
+        # Resolve this band's custom accent colour (if it set one in its own
+        # theme) so riffbase.org's band selector can tint that band's tile with
+        # it — otherwise the landing falls back to the riffbase brand blue.
+        # Public/unauthenticated on purpose (same as the rest of this endpoint):
+        # it's a single non-secret hex colour.
+        theme_accent = None
+        raw_custom = branding.get("theme_custom_json")
+        if isinstance(raw_custom, str) and raw_custom.strip():
+            try:
+                accent = (json.loads(raw_custom) or {}).get("accent")
+                if isinstance(accent, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", accent.strip()):
+                    theme_accent = accent.strip()
+            except (ValueError, TypeError):
+                theme_accent = None
+        create_band_url = None
+        member = get_current_member()
+        if member is not None:
+            directory = fetch_band_directory(str(member["email"] or ""))
+            if directory is not None:
+                band_switcher = directory["bands"]
+                create_band_url = directory["signup_url"]
         return jsonify(
             {
                 "runtime": APP_RUNTIME,
                 "band_skin": RIFFBASE_BAND_SKIN,
+                "theme_accent": theme_accent,
                 "native_auth_enabled": NATIVE_AUTH_ENABLED,
                 "features": features,
                 "entitlements": entitlements,
@@ -420,7 +464,9 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
                     "band_name": RIFFBASE_BAND_NAME,
                     "ical_calname": ICAL_CALNAME,
                     "ical_uid_domain": ICAL_UID_DOMAIN,
-                    "band_switcher": branding.get("band_switcher", []),
+                    "band_switcher": band_switcher,
+                    "create_band_url": create_band_url,
+                    "act_type": branding.get("act_type", "band"),
                 },
                 "settings_acl": settings_acl,
                 "module_visibility": {
@@ -436,11 +482,11 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
             with db() as conn:
                 return jsonify(read_branding_settings(conn))
         data = request.get_json(silent=True) or {}
-        branding_keys = {"band_name", "brand_title", "theme_preset", "theme_custom", "favicon_emoji", "favicon_image_url", "instagram_embed_url", "band_lore", "band_switcher"}
+        branding_keys = {"band_name", "brand_title", "theme_preset", "theme_custom", "favicon_emoji", "favicon_image_url", "instagram_embed_url", "band_lore", "band_switcher", "act_type"}
         provided = set(data.keys()) & branding_keys
         non_theme = provided - {"theme_preset", "theme_custom", "band_lore"}
         if non_theme:
-            require_admin_or_bootstrap_settings()
+            require_admin_manager_or_bootstrap_settings()
         else:
             require_active_non_viewer()
         emoji_value: str | None = None
@@ -452,6 +498,12 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
         theme_preset_value: str | None = None
         theme_custom_json_value: str | None = None
         band_switcher_json_value: str | None = None
+        act_type_value: str | None = None
+        if "act_type" in data:
+            raw_act_type = (optional_text_guarded(data, "act_type", 16) or "").strip().lower()
+            if raw_act_type not in ("band", "solo"):
+                abort(400, description="'act_type' must be 'band' or 'solo'")
+            act_type_value = raw_act_type
         if "band_lore" in data:
             band_lore_value = optional_text_guarded(data, "band_lore", MAX_TEXT_LONG)
         if "band_name" in data:
@@ -531,9 +583,11 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
                 band_switcher_json_value = json.dumps(sanitized_switcher, ensure_ascii=True) if sanitized_switcher else None
             else:
                 abort(400, description="'band_switcher' must be an array")
-        if not any(key in data for key in ["band_name", "brand_title", "theme_preset", "theme_custom", "favicon_emoji", "favicon_image_url", "instagram_embed_url", "band_lore", "band_switcher"]):
+        if not any(key in data for key in ["band_name", "brand_title", "theme_preset", "theme_custom", "favicon_emoji", "favicon_image_url", "instagram_embed_url", "band_lore", "band_switcher", "act_type"]):
             abort(400, description="at least one branding field is required")
         with db() as conn:
+            if "act_type" in data:
+                set_setting(conn, "branding.act_type", act_type_value)
             if "band_lore" in data:
                 set_setting(conn, "branding.band_lore", band_lore_value)
             if "band_name" in data:
@@ -709,7 +763,6 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
             abort(400, description="invalid payload")
     
         licensing = data.get("licensing") or {}
-        saas_gifts = data.get("saas_gifts") or {}
         regional = data.get("regional") or {}
         workflow = data.get("workflow") or {}
         naming = data.get("naming") or {}
@@ -731,20 +784,6 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
                     set_setting(conn, "advanced.licensing.pro_default", optional_text_guarded(licensing, "pro_default", 120))
                 if "notes_default" in licensing:
                     set_setting(conn, "advanced.licensing.notes_default", optional_text_guarded(licensing, "notes_default", 1000))
-    
-            if APP_RUNTIME == "saas" and isinstance(saas_gifts, dict):
-                if "default_seats" in saas_gifts:
-                    seats = int(saas_gifts.get("default_seats"))
-                    if seats < 1 or seats > 500:
-                        abort(400, description="'saas_gifts.default_seats' must be between 1 and 500")
-                    set_setting(conn, "advanced.saas_gifts.default_seats", str(seats))
-                if "default_duration_days" in saas_gifts:
-                    duration = int(saas_gifts.get("default_duration_days"))
-                    if duration < 1 or duration > 3650:
-                        abort(400, description="'saas_gifts.default_duration_days' must be between 1 and 3650")
-                    set_setting(conn, "advanced.saas_gifts.default_duration_days", str(duration))
-                if "auto_expire" in saas_gifts:
-                    set_setting(conn, "advanced.saas_gifts.auto_expire", "1" if bool(saas_gifts.get("auto_expire")) else "0")
     
             if isinstance(regional, dict):
                 if "timezone" in regional:
@@ -848,149 +887,12 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
             return jsonify(
                 {
                     "runtime": APP_RUNTIME,
-                    "billing_enabled": BILLING_ENABLED,
                     "saas_portal_enabled": SAAS_PORTAL_ENABLED,
                     "multitenancy_enabled": MULTITENANCY_ENABLED,
+                    **{f"{name}_enabled": value for name, value in extension_features().items()},
                 }
             )
-    
-        @app.route("/api/saas/pro-grants", methods=["GET", "POST"])
-        @limiter.limit("90 per minute")
-        def api_saas_pro_grants():
-            if request.method == "GET":
-                require_saas_pro_grants_operator()
-                with db() as conn:
-                    rows = conn.execute(
-                        "SELECT id, band_key, band_name, contact_email, seats, starts_at, ends_at, active, note, created_at, updated_at FROM saas_pro_grants ORDER BY updated_at DESC, id DESC"
-                    ).fetchall()
-                data = []
-                for row in rows:
-                    item = dict(row)
-                    item["is_active_now"] = is_grant_active_now(
-                        int(item.get("active") or 0),
-                        item.get("starts_at"),
-                        item.get("ends_at"),
-                    )
-                    data.append(item)
-                return jsonify(data)
-    
-            require_saas_pro_grants_operator()
-            data = request.get_json(silent=True) or {}
-            band_key = validate_band_key(data.get("band_key"))
-            band_name = optional_text_guarded(data, "band_name", 140)
-            contact_email = validate_optional_email(optional_text(data, "contact_email"), "contact_email")
-            with db() as conn:
-                adv = read_advanced_settings(conn)
-            gifts_cfg = adv.get("saas_gifts", {}) if isinstance(adv, dict) else {}
-            default_seats = int(gifts_cfg.get("default_seats")) if isinstance(gifts_cfg, dict) else 5
-            default_duration_days = int(gifts_cfg.get("default_duration_days")) if isinstance(gifts_cfg, dict) else 365
-            default_auto_expire = bool(gifts_cfg.get("auto_expire")) if isinstance(gifts_cfg, dict) else True
-            seats = int(data.get("seats", default_seats))
-            if seats < 1 or seats > 500:
-                abort(400, description="'seats' must be between 1 and 500")
-            starts_at = optional_text_guarded(data, "starts_at", 24)
-            ends_at = optional_text_guarded(data, "ends_at", 24)
-            note = optional_text_guarded(data, "note", 600)
-            if starts_at and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", starts_at):
-                abort(400, description="'starts_at' must use YYYY-MM-DD")
-            if ends_at and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", ends_at):
-                abort(400, description="'ends_at' must use YYYY-MM-DD")
-            if not starts_at:
-                starts_at = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-            if not ends_at and default_auto_expire:
-                ends_at = (datetime.now(timezone.utc) + timedelta(days=default_duration_days)).strftime("%Y-%m-%d")
-            if starts_at and ends_at and starts_at > ends_at:
-                abort(400, description="'starts_at' must be before or equal to 'ends_at'")
-            active = 0 if data.get("active") is False else 1
-            now = now_iso()
-            with db() as conn:
-                try:
-                    cur = conn.execute(
-                        "INSERT INTO saas_pro_grants (band_key, band_name, contact_email, seats, starts_at, ends_at, active, note, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                        (band_key, band_name, contact_email, seats, starts_at, ends_at, active, note, now, now),
-                    )
-                except sqlite3.IntegrityError:
-                    abort(409, description="band_key already has a Pro grant")
-                row = conn.execute(
-                    "SELECT id, band_key, band_name, contact_email, seats, starts_at, ends_at, active, note, created_at, updated_at FROM saas_pro_grants WHERE id = ?",
-                    (cur.lastrowid,),
-                ).fetchone()
-            out = dict(row)
-            out["is_active_now"] = is_grant_active_now(int(out.get("active") or 0), out.get("starts_at"), out.get("ends_at"))
-            return jsonify(out), 201
-    
-        @app.route("/api/saas/pro-grants/<int:grant_id>", methods=["PATCH", "DELETE"])
-        @limiter.limit("120 per minute")
-        def api_saas_pro_grant_detail(grant_id: int):
-            require_saas_pro_grants_operator()
-            if request.method == "DELETE":
-                with db() as conn:
-                    cur = conn.execute("DELETE FROM saas_pro_grants WHERE id = ?", (grant_id,))
-                    if cur.rowcount == 0:
-                        abort(404)
-                return jsonify({"ok": True})
-    
-            data = request.get_json(silent=True) or {}
-            fields: list[str] = []
-            values: list[object] = []
-    
-            if "band_key" in data:
-                fields.append("band_key = ?")
-                values.append(validate_band_key(data.get("band_key")))
-            if "band_name" in data:
-                fields.append("band_name = ?")
-                values.append(optional_text_guarded(data, "band_name", 140))
-            if "contact_email" in data:
-                fields.append("contact_email = ?")
-                values.append(validate_optional_email(optional_text(data, "contact_email"), "contact_email"))
-            if "seats" in data:
-                seats = int(data.get("seats"))
-                if seats < 1 or seats > 500:
-                    abort(400, description="'seats' must be between 1 and 500")
-                fields.append("seats = ?")
-                values.append(seats)
-            if "starts_at" in data:
-                starts_at = optional_text_guarded(data, "starts_at", 24)
-                if starts_at and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", starts_at):
-                    abort(400, description="'starts_at' must use YYYY-MM-DD")
-                fields.append("starts_at = ?")
-                values.append(starts_at)
-            if "ends_at" in data:
-                ends_at = optional_text_guarded(data, "ends_at", 24)
-                if ends_at and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", ends_at):
-                    abort(400, description="'ends_at' must use YYYY-MM-DD")
-                fields.append("ends_at = ?")
-                values.append(ends_at)
-            if "active" in data:
-                fields.append("active = ?")
-                values.append(1 if bool(data.get("active")) else 0)
-            if "note" in data:
-                fields.append("note = ?")
-                values.append(optional_text_guarded(data, "note", 600))
-            if not fields:
-                abort(400, description="at least one field is required")
-    
-            fields.append("updated_at = ?")
-            values.append(now_iso())
-            values.append(grant_id)
-            with db() as conn:
-                try:
-                    cur = conn.execute(
-                        f"UPDATE saas_pro_grants SET {', '.join(fields)} WHERE id = ?",
-                        values,
-                    )
-                except sqlite3.IntegrityError:
-                    abort(409, description="band_key already has a Pro grant")
-                if cur.rowcount == 0:
-                    abort(404)
-                row = conn.execute(
-                    "SELECT id, band_key, band_name, contact_email, seats, starts_at, ends_at, active, note, created_at, updated_at FROM saas_pro_grants WHERE id = ?",
-                    (grant_id,),
-                ).fetchone()
-            out = dict(row)
-            out["is_active_now"] = is_grant_active_now(int(out.get("active") or 0), out.get("starts_at"), out.get("ends_at"))
-            return jsonify(out)
-    
+
     # --- API: SESSIONS ---
     
     @app.route("/api/sessions", methods=["GET", "POST"])
@@ -1542,11 +1444,35 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
     def api_events_ical():
         return _build_ical_response()
 
+    def _calendar_feed_token(conn) -> str:
+        token = get_setting(conn, "calendar.feed_token")
+        if not token:
+            token = secrets.token_urlsafe(24)
+            set_setting(conn, "calendar.feed_token", token)
+        return token
+
     @app.route("/calendar-feed")
     def calendar_feed_public():
-        # CF Access bypass for this path is configured in Terraform (access.tf).
-        # This route must stay outside /api so Traefik routes it to the API container.
+        # Outside /api so Traefik routes it to the API container, and consumed
+        # by external calendar apps (no cookies) — so it can't use the session.
+        # Gated by an unguessable per-band token instead of being wide open,
+        # which used to leak every event and saved-place address to anyone who
+        # knew the hostname. The token is handed to members via
+        # /api/calendar/feed-url.
+        with db() as conn:
+            expected = _calendar_feed_token(conn)
+        provided = (request.args.get("token") or "").strip()
+        if not provided or not hmac.compare_digest(provided, expected):
+            abort(401, description="a valid feed token is required")
         return _build_ical_response()
+
+    @app.route("/api/calendar/feed-url", methods=["GET"])
+    @limiter.limit("60 per minute")
+    def api_calendar_feed_url():
+        with db() as conn:
+            token = _calendar_feed_token(conn)
+        base = (RIFFBASE_PUBLIC_URL or request.url_root.rstrip("/")).rstrip("/")
+        return jsonify({"url": f"{base}/calendar-feed?token={token}", "token": token})
     
     # --- API: TELEMETRY ---
     
@@ -1580,7 +1506,7 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
         if request.method == "GET":
             with db() as conn:
                 rows = conn.execute(
-                    "SELECT id, email, alt_email, name, role, instrument, instruments_json, active, cf_user_id, source, last_seen_at, created_at, updated_at FROM band_members ORDER BY active DESC, role DESC, email ASC LIMIT 200"
+                    "SELECT id, email, alt_email, name, role, instrument, instruments_json, avatar_url, active, cf_user_id, source, last_seen_at, created_at, updated_at FROM band_members ORDER BY active DESC, role DESC, email ASC LIMIT 200"
                 ).fetchall()
                 alt_map = fetch_alt_emails_map(conn, [int(r["id"]) for r in rows])
                 payload = []
@@ -1609,12 +1535,18 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
         email = required_text_guarded(data, "email", 220).lower()
         name = optional_text_guarded(data, "name", 180)
         role = normalize_role(optional_text_guarded(data, "role", 20) or "member")
+        actor = get_current_member()
+        actor_is_admin = bool(actor) and str(actor["role"] or "").strip().lower() == "admin"
+        # Only an admin can create/grant an admin — otherwise a manager could
+        # upsert themselves (or anyone) straight to admin.
+        if role == "admin" and not actor_is_admin:
+            abort(403, description="only an admin can grant the admin role")
         instruments = normalize_member_instruments(data.get("instruments") if "instruments" in data else data.get("instrument"))
         if role not in {"member", "admin"}:
             instruments = []
         if "instrument" in data or "instruments" in data:
-            require_member_or_admin_for_member_instrument()
-        created, _ = upsert_member(
+            require_own_or_admin_for_member_instrument(None)
+        created, _, member_id = upsert_member(
             email=email,
             name=name,
             role=role,
@@ -1626,6 +1558,11 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
                 "UPDATE band_members SET instrument = ?, instruments_json = ?, updated_at = ? WHERE email = ?",
                 ((instruments[0] if instruments else None), json.dumps(instruments, ensure_ascii=True), now_iso(), email),
             )
+        if created:
+            try:
+                send_member_invite_email(member_id, email)
+            except Exception:
+                logger.warning("could_not_send_member_invite_email", exc_info=True)
         return jsonify({"ok": True, "created": created}), 201 if created else 200
 
     @app.route("/api/members/<int:mid>/contributions", methods=["GET"])
@@ -1655,11 +1592,15 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
     @limiter.limit("120 per minute")
     def api_member_detail(mid: int):
         require_admin_or_manager()
+        actor = get_current_member()
+        actor_is_admin = bool(actor) and str(actor["role"] or "").strip().lower() == "admin"
         if request.method == "DELETE":
             with db() as conn:
                 row = conn.execute("SELECT role, active FROM band_members WHERE id = ?", (mid,)).fetchone()
                 if row is None:
                     abort(404)
+                if str(row["role"] or "").strip().lower() == "admin" and not actor_is_admin:
+                    abort(403, description="only an admin can remove an admin")
                 if str(row["role"] or "") == "admin" and int(row["active"] or 0) == 1:
                     if count_active_admins(conn) <= 1:
                         abort(409, description="cannot delete the last active admin")
@@ -1675,6 +1616,13 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
                 abort(404)
             old_role = str(row["role"] or "member").strip().lower()
             old_active = int(row["active"] or 0)
+        # Only an admin may touch an existing admin, grant the admin role, or
+        # repoint a member's email (the email is the SSO identity). A manager
+        # editing non-admins otherwise is fine.
+        if old_role == "admin" and not actor_is_admin:
+            abort(403, description="only an admin can modify an admin")
+        if "email" in data and data["email"] is not None and not actor_is_admin:
+            abort(403, description="only an admin can change a member's email")
         fields: list[str] = []
         values: list[object] = []
         next_role = old_role
@@ -1685,6 +1633,8 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
             values.append(name)
         if "role" in data:
             role = normalize_role(optional_text_guarded(data, "role", 20) or "member")
+            if role == "admin" and not actor_is_admin:
+                abort(403, description="only an admin can grant the admin role")
             fields.append("role = ?")
             values.append(role)
             next_role = role
@@ -1694,7 +1644,7 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
                 fields.append("instruments_json = ?")
                 values.append("[]")
         if "instrument" in data or "instruments" in data:
-            require_member_or_admin_for_member_instrument()
+            require_own_or_admin_for_member_instrument(mid)
             if next_role not in {"member", "admin"}:
                 abort(400, description="instrument only applies to member/admin roles")
             instruments = normalize_member_instruments(data.get("instruments") if "instruments" in data else data.get("instrument"))
@@ -1746,7 +1696,272 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
             if cur.rowcount == 0:
                 abort(404)
         return jsonify({"ok": True})
-    
+
+    @app.route("/api/members/me", methods=["GET", "PATCH"])
+    @limiter.limit("60 per minute")
+    def api_member_me():
+        # Deliberately looser than PATCH /api/members/<id> (admin/manager only):
+        # editing your OWN name/avatar/alt-email is a different, lower-risk action
+        # than an admin editing someone else — any active role can do it, including
+        # viewer. Instrument is the one exception: it only applies to member/admin
+        # roles at all (checked below), same rule as the admin-facing endpoint.
+        member = get_current_member()
+        if not member or int(member["active"] or 0) != 1:
+            abort(401, description="authentication required")
+        mid = int(member["id"])
+
+        if request.method == "GET":
+            with db() as conn:
+                row = conn.execute(
+                    "SELECT id, email, name, role, instrument, instruments_json, avatar_url, theme_preference FROM band_members WHERE id = ?",
+                    (mid,),
+                ).fetchone()
+                alt_map = fetch_alt_emails_map(conn, [mid])
+            parsed = normalize_member_instruments(json.loads(row["instruments_json"] or "[]"))
+            return jsonify({
+                "id": row["id"],
+                "email": row["email"],
+                "name": row["name"],
+                "role": row["role"],
+                "instrument": parsed[0] if parsed else None,
+                "instruments": parsed,
+                "avatar_url": row["avatar_url"],
+                "theme_preference": row["theme_preference"],
+                "alt_emails": alt_map.get(mid, []),
+            })
+
+        data = request.get_json(silent=True) or {}
+        fields: list[str] = []
+        values: list[object] = []
+        if "name" in data:
+            fields.append("name = ?")
+            values.append(optional_text_guarded(data, "name", 180))
+        if "instrument" in data or "instruments" in data:
+            if str(member["role"] or "").strip().lower() not in {"member", "admin"}:
+                abort(403, description="instrument only applies to member/admin roles")
+            instruments = normalize_member_instruments(
+                data.get("instruments") if "instruments" in data else data.get("instrument")
+            )
+            fields.append("instrument = ?")
+            values.append(instruments[0] if instruments else None)
+            fields.append("instruments_json = ?")
+            values.append(json.dumps(instruments, ensure_ascii=True))
+        if "avatar_url" in data:
+            raw_avatar = optional_text(data, "avatar_url")
+            avatar_value: str | None = None
+            if raw_avatar:
+                if raw_avatar.startswith("data:image/"):
+                    if len(raw_avatar) > MAX_FAVICON_DATA_URL_CHARS:
+                        abort(413, description="'avatar_url' exceeds allowed size")
+                    ensure_data_url_size(raw_avatar, MAX_FAVICON_BYTES, "avatar_url")
+                    avatar_value = raw_avatar
+                elif raw_avatar.startswith("https://") or raw_avatar.startswith("http://"):
+                    ensure_size(raw_avatar, 2000, "avatar_url")
+                    avatar_value = raw_avatar
+                else:
+                    abort(400, description="'avatar_url' must be an image data-url or absolute URL")
+            fields.append("avatar_url = ?")
+            values.append(avatar_value)
+        if "theme_preference" in data:
+            raw_theme = data.get("theme_preference")
+            if raw_theme is not None and raw_theme not in ("day", "night", "auto"):
+                abort(400, description="'theme_preference' must be 'day', 'night', 'auto' or null")
+            fields.append("theme_preference = ?")
+            values.append(raw_theme)
+        if "alt_emails" in data:
+            raw_list = data.get("alt_emails")
+            if raw_list is not None and not isinstance(raw_list, list):
+                abort(400, description="alt_emails must be an array")
+            with db() as conn:
+                replace_member_alt_emails(conn, mid, raw_list if isinstance(raw_list, list) else [])
+        if fields:
+            fields.append("updated_at = ?")
+            values.append(now_iso())
+            values.append(mid)
+            with db() as conn:
+                conn.execute(f"UPDATE band_members SET {', '.join(fields)} WHERE id = ?", values)
+        return jsonify({"ok": True})
+
+    # --- API: INVITE CODE + JOIN REQUESTS ---
+    # Self-serve alternative to an admin typing exact emails: share one
+    # reusable code, anyone with it picks their own name/email/password/
+    # instruments, and lands as a pending request until an admin approves
+    # it — nobody becomes an active member without that approval step.
+
+    @app.route("/api/invite-code", methods=["GET", "PATCH"])
+    @limiter.limit("30 per minute")
+    def api_invite_code():
+        require_admin_or_manager()
+        with db() as conn:
+            if request.method == "PATCH":
+                data = request.get_json(silent=True) or {}
+                if "enabled" in data:
+                    set_setting(conn, "invite.enabled", "1" if data.get("enabled") else "0")
+            code = get_setting(conn, "invite.code")
+            if not code:
+                code = secrets.token_urlsafe(9)
+                set_setting(conn, "invite.code", code)
+            enabled = parse_setting_bool(get_setting(conn, "invite.enabled"), fallback=True)
+        return jsonify({"code": code, "enabled": enabled})
+
+    @app.route("/api/invite-code/regenerate", methods=["POST"])
+    @limiter.limit("10 per minute")
+    def api_invite_code_regenerate():
+        require_admin_or_manager()
+        code = secrets.token_urlsafe(9)
+        with db() as conn:
+            set_setting(conn, "invite.code", code)
+        return jsonify({"code": code})
+
+    @app.route("/api/join/<code>", methods=["GET"])
+    @limiter.limit("30 per minute")
+    def api_join_lookup(code: str):
+        with db() as conn:
+            stored = get_setting(conn, "invite.code")
+            enabled = parse_setting_bool(get_setting(conn, "invite.enabled"), fallback=True)
+        valid = bool(stored) and enabled and secrets.compare_digest(stored, code)
+        return jsonify({"valid": valid, "band_name": RIFFBASE_BAND_NAME if valid else None})
+
+    @app.route("/api/join/<code>", methods=["POST"])
+    @limiter.limit("10 per minute")
+    def api_join_submit(code: str):
+        with db() as conn:
+            stored = get_setting(conn, "invite.code")
+            enabled = parse_setting_bool(get_setting(conn, "invite.enabled"), fallback=True)
+        if not stored or not enabled or not secrets.compare_digest(stored, code):
+            abort(404, description="invalid or disabled invite link")
+
+        data = request.get_json(silent=True) or {}
+        email = required_text_guarded(data, "email", 220).lower()
+        name = optional_text_guarded(data, "name", 180)
+        password = str(data.get("password") or "")
+        if len(password) < 8:
+            abort(400, description="password must be at least 8 characters")
+        instruments = normalize_member_instruments(
+            data.get("instruments") if "instruments" in data else data.get("instrument")
+        )
+
+        with db() as conn:
+            existing_member = conn.execute("SELECT id FROM band_members WHERE email = ?", (email,)).fetchone()
+            if existing_member:
+                abort(409, description="this email is already a member")
+            existing_request = conn.execute(
+                "SELECT id FROM member_join_requests WHERE email = ? AND status = 'pending'", (email,)
+            ).fetchone()
+            if existing_request:
+                abort(409, description="a request for this email is already pending")
+            conn.execute(
+                "INSERT INTO member_join_requests (email, name, password_hash, instruments_json, status, requested_at)"
+                " VALUES (?, ?, ?, ?, 'pending', ?)",
+                (email, name, generate_password_hash(password), json.dumps(instruments, ensure_ascii=True), now_iso()),
+            )
+        return jsonify({"ok": True}), 201
+
+    @app.route("/api/join-requests", methods=["GET"])
+    @limiter.limit("60 per minute")
+    def api_join_requests():
+        require_admin_or_manager()
+        with db() as conn:
+            rows = conn.execute(
+                "SELECT id, email, name, instruments_json, status, requested_at FROM member_join_requests"
+                " WHERE status = 'pending' ORDER BY requested_at ASC"
+            ).fetchall()
+        return jsonify(
+            [
+                {
+                    "id": r["id"],
+                    "email": r["email"],
+                    "name": r["name"],
+                    "instruments": normalize_member_instruments(json.loads(r["instruments_json"] or "[]")),
+                    "requested_at": r["requested_at"],
+                }
+                for r in rows
+            ]
+        )
+
+    @app.route("/api/join-requests/<int:rid>/approve", methods=["POST"])
+    @limiter.limit("30 per minute")
+    def api_join_request_approve(rid: int):
+        require_admin_or_manager()
+        with db() as conn:
+            req = conn.execute(
+                "SELECT * FROM member_join_requests WHERE id = ? AND status = 'pending'", (rid,)
+            ).fetchone()
+            if not req:
+                abort(404)
+            existing = conn.execute("SELECT id FROM band_members WHERE email = ?", (req["email"],)).fetchone()
+        if existing:
+            abort(409, description="this email is already a member")
+
+        _, _, member_id = upsert_member(
+            email=req["email"], name=req["name"], role="member", source="invite_code", active=1
+        )
+        instruments = normalize_member_instruments(json.loads(req["instruments_json"] or "[]"))
+        with db() as conn:
+            conn.execute(
+                "UPDATE band_members SET password_hash = ?, instrument = ?, instruments_json = ?, updated_at = ? WHERE id = ?",
+                (
+                    req["password_hash"],
+                    instruments[0] if instruments else None,
+                    json.dumps(instruments, ensure_ascii=True),
+                    now_iso(),
+                    member_id,
+                ),
+            )
+            conn.execute(
+                "UPDATE member_join_requests SET status = 'approved', decided_at = ? WHERE id = ?",
+                (now_iso(), rid),
+            )
+        return jsonify({"ok": True})
+
+    @app.route("/api/join-requests/<int:rid>/reject", methods=["POST"])
+    @limiter.limit("30 per minute")
+    def api_join_request_reject(rid: int):
+        require_admin_or_manager()
+        with db() as conn:
+            cur = conn.execute(
+                "UPDATE member_join_requests SET status = 'rejected', decided_at = ? WHERE id = ? AND status = 'pending'",
+                (now_iso(), rid),
+            )
+            if cur.rowcount == 0:
+                abort(404)
+        return jsonify({"ok": True})
+
+    # --- API: FEEDBACK ---
+
+    @app.route("/api/feedback", methods=["POST"])
+    @limiter.limit("10 per hour")
+    def api_feedback():
+        member = get_current_member()
+        if not member or int(member["active"] or 0) != 1:
+            abort(403, description="active member required")
+        data = request.get_json(silent=True) or {}
+        message = required_text_guarded(data, "message", 4000)
+        page_url = optional_text_guarded(data, "page_url", 500) or ""
+        user_agent = (request.headers.get("User-Agent") or "")[:300]
+        reporter = str(member["email"] or "")
+        feedback_type = str(data.get("type") or "other").strip().lower()
+        if feedback_type not in ("bug", "idea", "ui", "other"):
+            feedback_type = "other"
+
+        raw_images = data.get("images")
+        images: list[tuple[str, bytes]] = []
+        if isinstance(raw_images, list):
+            for item in raw_images[:MAX_FEEDBACK_IMAGES]:
+                data_url = str(item or "")
+                ensure_data_url_size(data_url, MAX_FEEDBACK_IMAGE_DATA_URL_CHARS, "images[]")
+                decoded = decode_data_url(data_url)
+                if not decoded:
+                    continue
+                mime, raw = decoded
+                if not mime.startswith("image/") or len(raw) > MAX_FEEDBACK_IMAGE_BYTES:
+                    continue
+                images.append((mime, raw))
+
+        issue_url, image_urls = create_gitea_issue(message, reporter, page_url, user_agent, images, feedback_type)
+        send_feedback_email(message, reporter, page_url, user_agent, image_urls, feedback_type)
+        return jsonify({"ok": True, "issue_url": issue_url})
+
     # --- API: SETLISTS ---
     
     @app.route("/api/setlists", methods=["GET", "POST"])
@@ -1821,6 +2036,18 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
                         )
                         THEN 1 ELSE 0
                       END AS has_score,
+                      CASE
+                        WHEN EXISTS (
+                          SELECT 1
+                          FROM song_arrangements sa
+                          JOIN arrangement_tracks at ON at.arrangement_id = sa.id
+                          LEFT JOIN arrangement_track_doc d ON d.track_id = at.id
+                          LEFT JOIN arrangement_track_tab tb ON tb.track_id = at.id
+                          WHERE sa.song_id = s.id
+                            AND (d.track_id IS NOT NULL OR length(trim(COALESCE(tb.tab_text, ''))) > 0)
+                        )
+                        THEN 1 ELSE 0
+                      END AS has_tab,
                       CASE
                         WHEN EXISTS (
                           SELECT 1 FROM song_recordings r
@@ -2026,6 +2253,13 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
                 recs = conn.execute("SELECT * FROM song_recordings WHERE song_id = ? ORDER BY created_at DESC", (sid,)).fetchall()
                 has_score = conn.execute("SELECT 1 FROM song_musicxml WHERE song_id = ? AND musicxml != ''", (sid,)).fetchone() is not None
                 has_gp_file = conn.execute("SELECT 1 FROM song_gp_file WHERE song_id = ?", (sid,)).fetchone() is not None
+                has_tab = conn.execute(
+                    "SELECT 1 FROM song_arrangements sa JOIN arrangement_tracks at ON at.arrangement_id = sa.id"
+                    " LEFT JOIN arrangement_track_doc d ON d.track_id = at.id"
+                    " LEFT JOIN arrangement_track_tab tb ON tb.track_id = at.id"
+                    " WHERE sa.song_id = ? AND (d.track_id IS NOT NULL OR length(trim(COALESCE(tb.tab_text, ''))) > 0) LIMIT 1",
+                    (sid,),
+                ).fetchone() is not None
                 arrangements = conn.execute(
                     "SELECT id, name, is_default, created_at, updated_at FROM song_arrangements WHERE song_id = ? ORDER BY is_default DESC, id ASC",
                     (sid,),
@@ -2040,6 +2274,7 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
                 d["tone_assets"] = [tone_row_public(dict(r)) for r in tone_rows]
                 d["has_score"] = has_score
                 d["has_gp_file"] = has_gp_file
+                d["has_tab"] = has_tab
                 d["arrangements"] = [dict(a) for a in arrangements]
                 return jsonify(d)
         if request.method == "DELETE":
@@ -2268,6 +2503,31 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
                     raise
         return jsonify({"ok": True}), 201
     
+    @app.route("/api/songs/<int:sid>/recordings/<int:rid>", methods=["PATCH"])
+    @limiter.limit("100 per minute")
+    def api_update_recording(sid: int, rid: int):
+        data = request.get_json(silent=True) or {}
+        fields: dict[str, object] = {}
+        if "label" in data:
+            label = optional_text_guarded(data, "label", 120)
+            if not label:
+                abort(400, description="'label' cannot be empty")
+            fields["label"] = label
+        if "section" in data:
+            section = str(data.get("section") or "").strip().lower()
+            fields["section"] = section or None
+        if not fields:
+            abort(400, description="nothing to update")
+        with db() as conn:
+            set_clause = ", ".join(f"{k} = ?" for k in fields)
+            cur = conn.execute(
+                f"UPDATE song_recordings SET {set_clause} WHERE id = ? AND song_id = ?",
+                (*fields.values(), rid, sid),
+            )
+            if cur.rowcount == 0:
+                abort(404)
+        return jsonify({"ok": True})
+
     @app.route("/api/songs/<int:sid>/recordings/<int:rid>", methods=["DELETE"])
     @limiter.limit("100 per minute")
     def api_delete_recording(sid: int, rid: int):
@@ -2631,7 +2891,7 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
                 if not row:
                     abort(404)
                 tracks = conn.execute(
-                    "SELECT t.*, s.revision AS score_revision, tb.revision AS tab_revision, tb.tab_instrument FROM arrangement_tracks t LEFT JOIN arrangement_track_score s ON s.track_id = t.id LEFT JOIN arrangement_track_tab tb ON tb.track_id = t.id WHERE t.arrangement_id = ? ORDER BY t.position ASC, t.id ASC",
+                    "SELECT t.*, s.revision AS score_revision, tb.revision AS tab_revision, tb.tab_instrument, d.revision AS doc_revision FROM arrangement_tracks t LEFT JOIN arrangement_track_score s ON s.track_id = t.id LEFT JOIN arrangement_track_tab tb ON tb.track_id = t.id LEFT JOIN arrangement_track_doc d ON d.track_id = t.id WHERE t.arrangement_id = ? ORDER BY t.position ASC, t.id ASC",
                     (aid,),
                 ).fetchall()
                 payload = dict(row)
@@ -2687,7 +2947,7 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
                 if not row:
                     abort(404)
                 tracks = conn.execute(
-                    "SELECT t.*, s.revision AS score_revision, tb.revision AS tab_revision, tb.tab_instrument FROM arrangement_tracks t LEFT JOIN arrangement_track_score s ON s.track_id = t.id LEFT JOIN arrangement_track_tab tb ON tb.track_id = t.id WHERE t.arrangement_id = ? ORDER BY t.position ASC, t.id ASC",
+                    "SELECT t.*, s.revision AS score_revision, tb.revision AS tab_revision, tb.tab_instrument, d.revision AS doc_revision FROM arrangement_tracks t LEFT JOIN arrangement_track_score s ON s.track_id = t.id LEFT JOIN arrangement_track_tab tb ON tb.track_id = t.id LEFT JOIN arrangement_track_doc d ON d.track_id = t.id WHERE t.arrangement_id = ? ORDER BY t.position ASC, t.id ASC",
                     (aid,),
                 ).fetchall()
                 return jsonify([dict(t) for t in tracks])
@@ -2782,6 +3042,11 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
                     200,
                     {
                         "Content-Type": "application/vnd.recordare.musicxml+xml",
+                        # attachment: uploaded MusicXML is user content; without
+                        # this a browser navigating straight to the URL could
+                        # render an XHTML <script> in it on the tenant origin.
+                        # The SPA fetches via XHR, so download disposition is fine.
+                        "Content-Disposition": "attachment; filename=\"score.musicxml\"",
                         "X-Revision": str(int(row["revision"] or 0)),
                     },
                 )
@@ -2840,6 +3105,97 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
             if not conn.execute("SELECT 1 FROM arrangement_tracks WHERE id = ?", (tid,)).fetchone():
                 abort(404)
             revision, ok = upsert_track_tab(conn, tid, tab_text, tab_instrument, sections_json, client_revision)
+            if not ok:
+                return jsonify({"error": "revision_conflict", "server_revision": revision}), 409
+        return jsonify({"ok": True, "revision": revision})
+
+    def ensure_track_exists(conn: sqlite3.Connection, tid: int) -> None:
+        if not conn.execute("SELECT 1 FROM arrangement_tracks WHERE id = ?", (tid,)).fetchone():
+            abort(404)
+
+    def gp_doc_response(data: bytes, filename: str, revision: int | None = None):
+        headers = {
+            "Content-Type": "application/octet-stream",
+            "Content-Disposition": score_docs.content_disposition(filename),
+            "X-Content-Type-Options": "nosniff",
+        }
+        if revision is not None:
+            headers["X-Revision"] = str(revision)
+        return (bytes(data), 200, headers)
+
+    @app.route("/api/arrangement-tracks/<int:tid>/doc", methods=["GET", "PUT"])
+    @limiter.limit("90 per minute")
+    def api_arrangement_track_doc(tid: int):
+        """Guitar Pro 7 document (alphaTab Score) for one arrangement track."""
+        if request.method == "GET":
+            with db() as conn:
+                ensure_track_exists(conn, tid)
+                row = score_docs.get_doc(conn, tid)
+            if not row:
+                return ("", 204, {"X-Revision": "0"})
+            return gp_doc_response(row["gp_data"], "track.gp", int(row["revision"] or 0))
+        require_active_non_viewer()
+        raw = request.get_data() or b""
+        if len(raw) > score_docs.MAX_GP_BYTES:
+            abort(413, description=f"document exceeds {score_docs.MAX_GP_BYTES // (1024 * 1024)} MB limit")
+        if not score_docs.is_gp7_bytes(raw):
+            abort(400, description="document must be a Guitar Pro 7 (.gp) file")
+        rev_raw = request.headers.get("X-Client-Revision")
+        client_revision = int(rev_raw) if rev_raw and rev_raw.isdigit() else None
+        # Clients URL-encode the label: HTTP header values are latin-1 only.
+        label = score_docs.normalize_label(unquote(request.headers.get("X-Version-Label") or ""))
+        duration = score_docs.parse_duration_header(request.headers.get("X-Duration-Seconds"))
+        author = history_author_from_request()
+        with db() as conn:
+            ensure_track_exists(conn, tid)
+            revision, ok = score_docs.upsert_doc(conn, tid, raw, client_revision, author, label)
+            if not ok:
+                return jsonify({"error": "revision_conflict", "server_revision": revision}), 409
+            if duration:
+                score_docs.patch_song_duration_for_track(conn, tid, duration)
+        return ("", 204, {"X-Revision": str(revision)})
+
+    @app.route("/api/arrangement-tracks/<int:tid>/doc/history", methods=["GET"])
+    @limiter.limit("60 per minute")
+    def api_arrangement_track_doc_history(tid: int):
+        with db() as conn:
+            ensure_track_exists(conn, tid)
+            return jsonify(score_docs.list_history(conn, tid))
+
+    @app.route("/api/arrangement-tracks/<int:tid>/doc/history/<int:hid>", methods=["GET", "PATCH"])
+    @limiter.limit("60 per minute")
+    def api_arrangement_track_doc_history_entry(tid: int, hid: int):
+        if request.method == "PATCH":
+            require_active_non_viewer()
+            data = request.get_json(silent=True) or {}
+            label = score_docs.normalize_label(data.get("label"))
+            with db() as conn:
+                ensure_track_exists(conn, tid)
+                if not score_docs.label_history_entry(conn, tid, hid, label):
+                    abort(404)
+            return jsonify({"ok": True, "label": label})
+        with db() as conn:
+            ensure_track_exists(conn, tid)
+            row = score_docs.get_history_entry(conn, tid, hid)
+        if not row:
+            abort(404)
+        return gp_doc_response(row["gp_data"], f"track-v{int(row['revision'] or 0)}.gp")
+
+    @app.route("/api/arrangement-tracks/<int:tid>/doc/history/<int:hid>/restore", methods=["POST"])
+    @limiter.limit("30 per minute")
+    def api_arrangement_track_doc_restore(tid: int, hid: int):
+        """Restore = save the old blob as a new revision (history is never rewritten)."""
+        require_active_non_viewer()
+        data = request.get_json(silent=True) or {}
+        rev_value = data.get("revision")
+        client_revision = int(rev_value) if isinstance(rev_value, int) else None
+        author = history_author_from_request()
+        with db() as conn:
+            ensure_track_exists(conn, tid)
+            row = score_docs.get_history_entry(conn, tid, hid)
+            if not row:
+                abort(404)
+            revision, ok = score_docs.upsert_doc(conn, tid, bytes(row["gp_data"]), client_revision, author)
             if not ok:
                 return jsonify({"error": "revision_conflict", "server_revision": revision}), 409
         return jsonify({"ok": True, "revision": revision})
@@ -2910,10 +3266,11 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
                     return (
                         track_row["musicxml"],
                         200,
-                        {"Content-Type": "application/vnd.recordare.musicxml+xml"},
+                        {"Content-Type": "application/vnd.recordare.musicxml+xml",
+                         "Content-Disposition": "attachment; filename=\"score.musicxml\""},
                     )
                 row = conn.execute("SELECT musicxml FROM song_musicxml WHERE song_id = ?", (sid,)).fetchone()
-                return (row["musicxml"], 200, {"Content-Type": "application/vnd.recordare.musicxml+xml"}) if row and row["musicxml"] else ("", 204)
+                return (row["musicxml"], 200, {"Content-Type": "application/vnd.recordare.musicxml+xml", "Content-Disposition": "attachment; filename=\"score.musicxml\""}) if row and row["musicxml"] else ("", 204)
         raw = request.get_data(as_text=True) or ""
         ensure_size(raw, MAX_MUSICXML_BYTES, "musicxml")
         with db() as conn:
@@ -2926,7 +3283,7 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
             upsert_track_score(conn, int(default_track["id"]), raw, None)
         return ("", 204)
 
-    MAX_GP_BYTES = 20 * 1024 * 1024  # 20 MB
+    MAX_GP_BYTES = score_docs.MAX_GP_BYTES
 
     @app.route("/api/songs/<int:sid>/gpfile", methods=["GET", "PUT", "DELETE"])
     @limiter.limit("30 per minute")
@@ -2939,15 +3296,7 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
                 ).fetchone()
             if not row:
                 return ("", 204)
-            filename = row["filename"] or "score.gp"
-            return (
-                bytes(row["gp_data"]),
-                200,
-                {
-                    "Content-Type": "application/octet-stream",
-                    "Content-Disposition": f'attachment; filename="{filename}"',
-                },
-            )
+            return gp_doc_response(row["gp_data"], row["filename"] or "score.gp")
         if request.method == "DELETE":
             require_active_non_viewer()
             with db() as conn:
@@ -2961,7 +3310,9 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
             abort(413, description=f"GP file exceeds {MAX_GP_BYTES // (1024*1024)} MB limit")
         if len(raw) == 0:
             abort(400, description="empty GP file")
-        filename = (request.headers.get("X-Filename") or "score.gp").strip()[:120]
+        if not score_docs.is_tab_exchange_bytes(raw):
+            abort(400, description="unsupported tab file (expected Guitar Pro, PowerTab or compressed MusicXML)")
+        filename = score_docs.safe_download_filename(request.headers.get("X-Filename") or "score.gp")
         with db() as conn:
             ensure_song_exists(conn, sid)
             conn.execute(
@@ -3071,7 +3422,7 @@ def register_routes(app: Flask, limiter: Limiter, logger: logging.Logger) -> Non
             ).fetchone()
         if not row or not (row["musicxml"] or "").strip():
             abort(404)
-        return Response(row["musicxml"], 200, {"Content-Type": "application/vnd.recordare.musicxml+xml"})
+        return Response(row["musicxml"], 200, {"Content-Type": "application/vnd.recordare.musicxml+xml", "Content-Disposition": "attachment; filename=\"score.musicxml\""})
 
     @app.route("/api/transcription/from-file", methods=["POST"])
     @limiter.limit("8 per minute")

@@ -1,4 +1,5 @@
 import { API_AUTH_LOGOUT } from "../../config";
+import { getRiffbaseOrgUrl } from "../../app/runtime-riffbase-org-state";
 import { showToast } from "../../utils/toast";
 import { mountTunerUi, type TunerUiController } from "../../utils/tuner-ui";
 import { closeShellMenu, setShellMenuOpen } from "./menu";
@@ -64,8 +65,11 @@ export function setupGlobalShellEvents(): void {
     if (target.id === "btn-nav-logout" || target.closest("#btn-nav-logout")) {
       e.preventDefault();
       void (async () => {
-        await fetch(API_AUTH_LOGOUT, { method: "POST", credentials: "same-origin" }).catch(() => {});
-        window.location.href = "/";
+        await fetch(API_AUTH_LOGOUT, { method: "POST", credentials: "include" }).catch(() => {});
+        // Only riffbase.org-provisioned tenants know about the central
+        // landing — self-hosted instances have no RIFFBASE_WAITLIST_API_URL
+        // and must keep landing on their own root, same as before.
+        window.location.href = getRiffbaseOrgUrl() || "/";
       })();
       return;
     }

@@ -112,7 +112,7 @@ async function fetchRecordingBlob(rec: RecordingRow): Promise<ArrayBuffer | null
   const url = String(rec.url || "").trim();
   if (!url || url.startsWith("data:")) return null;
   try {
-    const resp = await fetch(url, { credentials: "same-origin" });
+    const resp = await fetch(url, { credentials: "include" });
     if (!resp.ok) return null;
     const len = Number(resp.headers.get("content-length") || 0);
     if (len > MAX_RECORDING_BYTES) return null;
@@ -124,7 +124,7 @@ async function fetchRecordingBlob(rec: RecordingRow): Promise<ArrayBuffer | null
 }
 
 export async function buildAndSaveSongOfflineBundle(songId: string): Promise<void> {
-  const song = await fetchJson<SongRow>(`${API_SONGS}/${songId}`, { credentials: "same-origin" });
+  const song = await fetchJson<SongRow>(`${API_SONGS}/${songId}`, { credentials: "include" });
   const arrangementRows = await listSongArrangements(songId).catch(() => []);
 
   const arrangements: OfflineArrangementPayload[] = [];
@@ -157,7 +157,7 @@ export async function buildAndSaveSongOfflineBundle(songId: string): Promise<voi
   let gpFile: ArrayBuffer | null = null;
   if (song.has_gp_file) {
     try {
-      const gpResp = await fetch(`${API_SONGS}/${songId}/gpfile`, { credentials: "same-origin" });
+      const gpResp = await fetch(`${API_SONGS}/${songId}/gpfile`, { credentials: "include" });
       if (gpResp.ok) gpFile = await gpResp.arrayBuffer();
     } catch {
       gpFile = null;

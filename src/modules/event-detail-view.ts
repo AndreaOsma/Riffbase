@@ -19,6 +19,7 @@ import {
 } from "./places";
 import { fetchAllTasks } from "./tasks";
 import { resolveEndDateForSave, validateEventSchedule } from "../utils/event-schedule";
+import { icon } from "../utils/icons";
 
 const EVENT_TYPE_LABEL_KEY: Record<string, string> = {
   Rehearsal: "eventTypeRehearsal",
@@ -55,14 +56,14 @@ export function mountEventDetailView(
 ): void {
   const loadEventDetail = async () => {
     const [ev, places] = await Promise.all([
-      fetchJson<Record<string, unknown>>(`${API_EVENTS}/${eventId}`, { credentials: "same-origin" }),
+      fetchJson<Record<string, unknown>>(`${API_EVENTS}/${eventId}`, { credentials: "include" }),
       fetchPlaces().catch(() => [] as Place[]),
     ]);
     const locationMapsHref = getEventLocationMapsLink(String(ev.location || ""), places);
     let setStats: { songs: number; totalDuration: number } | undefined;
     if (ev.setlist_id) {
       try {
-        const set = await fetchJson<Record<string, unknown>>(`${API_SETLISTS}/${ev.setlist_id}`, { credentials: "same-origin" });
+        const set = await fetchJson<Record<string, unknown>>(`${API_SETLISTS}/${ev.setlist_id}`, { credentials: "include" });
         const songs = Array.isArray(set?.songs) ? set.songs : [];
         const totalDuration = songs.reduce(
           (acc: number, song: { duration_seconds?: number }) => acc + Math.max(0, Number(song?.duration_seconds) || 0),
@@ -87,7 +88,7 @@ export function mountEventDetailView(
             <h1>${escapeHtml(String(ev.title || ""))}</h1>
             <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
               <button class="btn btn-ghost btn-compact" id="btn-event-edit">${t("eventEdit")}</button>
-              <button class="btn btn-ghost btn-compact" id="btn-event-delete" style="color:#ff8080;">${t("membersDeleteBtn")}</button>
+              <button class="btn btn-danger btn-compact" id="btn-event-delete" type="button">${t("membersDeleteBtn")}</button>
             </div>
           </div>
         </div>
@@ -99,14 +100,14 @@ export function mountEventDetailView(
             ${ev.end_time ? `<div><strong>${t("eventFieldEnd")}</strong><br/>${escapeHtml(String(ev.end_time))}</div>` : ""}
             ${
               ev.location
-                ? `<div><strong>${t("eventFieldPlace")}</strong><br/><a href="${escapeHtml(locationMapsHref)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent);">📍 ${escapeHtml(String(ev.location))}</a></div>`
+                ? `<div><strong>${t("eventFieldPlace")}</strong><br/><a href="${escapeHtml(locationMapsHref)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent);">${icon("pin", { size: 14 })} ${escapeHtml(String(ev.location))}</a></div>`
                 : ""
             }
           </div>
         </div>
         <div class="panel" id="event-edit-panel" style="display:none; margin-top:1rem; border-color:var(--accent);">
           <h2>${t("eventEditTitle")}</h2>
-          <p id="event-edit-error" style="display:none; margin:0 0 0.8rem; font-size:0.78rem; color:#ff9f9f;">${t("eventEditError")}</p>
+          <p id="event-edit-error" role="alert" style="display:none; margin:0 0 0.8rem; font-size:0.78rem; color:var(--danger);">${t("eventEditError")}</p>
           <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:0.75rem;">
             <label class="stack" style="gap:0.3rem;"><span class="label-muted">${t("eventLabelTitle")}</span><input id="event-edit-title" type="text" value="${escapeHtml(String(ev.title || ""))}" /></label>
             <label class="stack" style="gap:0.3rem;"><span class="label-muted">${t("eventLabelType")}</span><select id="event-edit-type">${EVENT_TYPE_OPTIONS.map((typeValue) => `<option value="${typeValue}" ${ev.event_type === typeValue ? "selected" : ""}>${escapeHtml(getEventTypeLabel(typeValue))}</option>`).join("")}</select></label>
@@ -146,7 +147,7 @@ export function mountEventDetailView(
           </div>` : ""}
         ${
           ev.setlist_id
-            ? `<div class="panel" style="margin-top:2rem; border-color:var(--accent);"><h2>${t("eventLinkedSetlist")}</h2><a href="/?view=setlist&setlist=${ev.setlist_id}" style="text-decoration:none; color:var(--text); font-weight:700;">🎼 ${escapeHtml(String(ev.setlist_title || ""))}</a>${
+            ? `<div class="panel" style="margin-top:2rem; border-color:var(--accent);"><h2>${t("eventLinkedSetlist")}</h2><a href="/?view=setlist&setlist=${ev.setlist_id}" style="text-decoration:none; color:var(--text); font-weight:700;">${icon("setlist", { size: 16 })} ${escapeHtml(String(ev.setlist_title || ""))}</a>${
                 setStats
                   ? `<p style="margin:0.7rem 0 0; font-size:0.82rem; color:var(--muted);">${t("eventSetlistStats", { songs: setStats.songs, dur: durStr })}</p>`
                   : ""
@@ -246,7 +247,7 @@ export function mountEventDetailView(
         await fetchOk(`${API_EVENTS}/${eventId}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          credentials: "same-origin",
+          credentials: "include",
           body: JSON.stringify({
             title,
             event_type: eventType,
@@ -274,7 +275,7 @@ export function mountEventDetailView(
       });
       if (!ok) return;
       try {
-        await fetchOk(`${API_EVENTS}/${eventId}`, { method: "DELETE", credentials: "same-origin" });
+        await fetchOk(`${API_EVENTS}/${eventId}`, { method: "DELETE", credentials: "include" });
         showToast(t("calEventDeleted"), "success", 1400);
         window.location.href = "/?view=calendar";
       } catch {

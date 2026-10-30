@@ -1,1 +1,7 @@
 @import "./themes/index.css";
+
+/* Tarjetas del inicio: el borde se ilumina al pasar o al enfocar (antes, onmouseover en línea; la CSP no lo deja). */
+.dash-tile:hover,
+.dash-tile:focus-visible {
+  border-color: var(--accent);
+}

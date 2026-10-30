@@ -5,6 +5,7 @@
 import { t } from "../i18n";
 import type { OsmdAdapter } from "../integrations/osmd";
 import type { AlphaTabRenderer } from "../osmd/AlphaTabRenderer";
+import type { ScorePlayerBar } from "./score-player-bar";
 import type { InstrumentSimEngine } from "../utils/instrument-sim";
 import type { ToneAssetRow } from "../types/tone-assets";
 import { readRehearsalPrefs } from "../utils/rehearsal-prefs";
@@ -21,6 +22,9 @@ export type TeleprompterController = {
 export const RS = {
   osmdAdapter: null as OsmdAdapter | null,
   atRenderer: null as AlphaTabRenderer | null,
+  atPlayerBar: null as ScorePlayerBar | null,
+  /** New alphaTab TAB editor for the current track (null = classic canvas editor in use). */
+  scoreDocEditor: null as import("../integrations/alphatab/editor/AlphaTabEditor").AlphaTabEditor | null,
   atCanvasRenderer: null as AlphaTabRenderer | null,
   scoreSource: "none" as "none" | "musicxml" | "gp",
   wavesurfer: undefined as import("wavesurfer.js").default | undefined,
@@ -90,6 +94,8 @@ export const RS = {
   /** Selected tone asset id for tab simulation (empty = built-in preset only). */
   selectedToneAssetId: "" as string,
   gpFileBytes: null as Uint8Array | null,
+  /** Song's intro count-in (beats), played when playback starts. */
+  songCountInBeats: 0,
 };
 
 {

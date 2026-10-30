@@ -75,7 +75,7 @@ function cloneData(d: TabData): TabData {
 }
 
 // ── ASCII legacy importer ─────────────────────────────────────────────────────
-function importAscii(text: string, nStr: number): TabData {
+export function importAscii(text: string, nStr: number): TabData {
   const lines = text.split(/\r?\n/).filter((l) => l.includes("|"));
   const rows = lines.map((l) => {
     const [, body] = l.split("|", 2);
@@ -207,7 +207,8 @@ export class TabEditorCanvas {
     this.nStr = this.strings.length;
     this.data = { format: "tab-canvas-v1", instrument, measures: [emptyMeasure(this.nStr)] };
 
-    this.canvas.setAttribute("tabindex", "0");
+    // The hidden export buffer is aria-hidden: it must not be focusable (axe aria-hidden-focus).
+    this.canvas.setAttribute("tabindex", this.canvas.getAttribute("aria-hidden") === "true" ? "-1" : "0");
     this.canvas.style.outline = "none";
     this.canvas.style.display = "block";
 
@@ -428,6 +429,8 @@ export class TabEditorCanvas {
       board?.querySelector<HTMLElement>(`.tab-measure-hitlayer[data-measure="${measure1}"]`) ??
       board?.querySelector<HTMLCanvasElement>(`.tab-measure-canvas[data-measure="${measure1}"]`) ??
       this.canvas;
+    // Never put the aria-hidden export buffer in the Tab order (axe aria-hidden-focus).
+    if (target === this.canvas && this.canvas.getAttribute("aria-hidden") === "true") return;
     target.tabIndex = 0;
     target.focus({ preventScroll: true });
   }

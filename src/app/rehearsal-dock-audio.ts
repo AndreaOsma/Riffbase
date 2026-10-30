@@ -13,6 +13,7 @@ import {
   seekYoutubeMiniPlayer,
   toggleYoutubeMiniPlayerPlayback,
 } from "../utils/youtube-player";
+import { icon } from "../utils/icons";
 
 let loopA: number | null = null;
 let loopB: number | null = null;
@@ -84,7 +85,10 @@ export async function jumpToRehearsalMark(label: string): Promise<void> {
 
 export function syncDockPlayIcon(playing: boolean): void {
   const btn = document.getElementById("dock-play");
-  if (btn) btn.textContent = playing ? "Ⅱ" : "▶";
+  if (btn) {
+    btn.innerHTML = icon(playing ? "pause" : "play", { size: 20 });
+    btn.setAttribute("aria-label", playing ? t("playerPause") : t("playerPlay"));
+  }
   if ("mediaSession" in navigator) {
     navigator.mediaSession.playbackState = playing ? "playing" : "paused";
   }

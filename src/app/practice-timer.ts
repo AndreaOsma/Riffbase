@@ -1,5 +1,6 @@
 import { t } from "../i18n";
 import { savePracticeSession } from "../utils/practice-log";
+import { icon } from "../utils/icons";
 
 let startedAt: Date | null = null;
 let elapsedSeconds = 0;
@@ -19,7 +20,7 @@ function formatDuration(seconds: number): string {
 
 function updateDisplay(): void {
   const el = document.getElementById("practice-timer-display");
-  if (el) el.textContent = `⏱ ${formatDuration(elapsedSeconds)}`;
+  if (el) el.innerHTML = `${icon("timer", { size: 14 })} ${formatDuration(elapsedSeconds)}`;
 }
 
 export function mountPracticeTimer(): void {

@@ -1,10 +1,8 @@
 /**
- * Parses MusicXML timing into note events and drives Web Audio score playback.
+ * Parses MusicXML timing into note events (used to estimate song duration).
  */
 
-import { midiToHz } from "./pitch";
 import { directChildElements, directChildText, parseMusicXml } from "./xml-utils";
-import { t } from "../i18n";
 
 export type ScoreAudioEvent = {
   startSec: number;
@@ -100,82 +98,4 @@ export function parseScoreAudioEvents(xml: string): ScoreAudioEvent[] {
   });
 
   return events.sort((a, b) => a.startSec - b.startSec || a.midi - b.midi);
-}
-
-/**
- * Minimal Web Audio playback for a score. Owns the `AudioContext`, active
- * oscillators, end timer, and exposes safe `play` / `stop` / cleanup.
- */
-export class ScorePlaybackController {
-  private ctx: AudioContext | null = null;
-  private activeNodes: OscillatorNode[] = [];
-  private endTimer: number | null = null;
-
-  /**
-   * Plays a full score. Stops any playback that was already running.
-   */
-  async play(xml: string): Promise<void> {
-    this.stop();
-    const events = parseScoreAudioEvents(xml);
-    if (!events.length) throw new Error(t("musicxmlNoPlayableNotes"));
-
-    if (!this.ctx) this.ctx = new AudioContext();
-    if (this.ctx.state === "suspended") await this.ctx.resume();
-
-    const ctx = this.ctx;
-    const master = ctx.createGain();
-    master.gain.value = 0.12;
-    master.connect(ctx.destination);
-
-    const now = ctx.currentTime + 0.04;
-    let lastEnd = now;
-
-    events.forEach((ev) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "triangle";
-      osc.frequency.value = midiToHz(ev.midi);
-
-      const start = now + Math.max(0, ev.startSec);
-      const end = start + Math.max(0.06, ev.durationSec * 0.95);
-
-      gain.gain.setValueAtTime(0.0001, start);
-      gain.gain.exponentialRampToValueAtTime(0.18, start + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.0001, end);
-
-      osc.connect(gain);
-      gain.connect(master);
-      osc.start(start);
-      osc.stop(end + 0.02);
-      this.activeNodes.push(osc);
-      if (end > lastEnd) lastEnd = end;
-    });
-
-    this.endTimer = window.setTimeout(() => {
-      this.stop();
-    }, Math.ceil((lastEnd - now) * 1000) + 120);
-  }
-
-  /**
-   * Stops playback and disconnects active oscillators.
-   */
-  stop(): void {
-    if (this.endTimer != null) {
-      window.clearTimeout(this.endTimer);
-      this.endTimer = null;
-    }
-    this.activeNodes.forEach((o) => {
-      try {
-        o.stop();
-      } catch {
-        /* already stopped */
-      }
-      try {
-        o.disconnect();
-      } catch {
-        /* already disconnected */
-      }
-    });
-    this.activeNodes = [];
-  }
 }

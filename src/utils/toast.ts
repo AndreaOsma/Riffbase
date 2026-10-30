@@ -18,10 +18,15 @@ export function showToast(
     stack = document.createElement("div");
     stack.id = "toast-stack";
     stack.className = "toast-stack";
+    // Status messages must reach screen readers without moving focus (WCAG 4.1.3).
+    stack.setAttribute("aria-live", "polite");
+    stack.setAttribute("aria-relevant", "additions");
     document.body.appendChild(stack);
   }
   const el = document.createElement("div");
   el.className = `toast toast--${variant}`;
+  // Errors interrupt; everything else waits for the reader to finish.
+  el.setAttribute("role", variant === "error" ? "alert" : "status");
 
   const messageEl = document.createElement("span");
   messageEl.textContent = message;

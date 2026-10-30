@@ -32,6 +32,8 @@ export type SongRow = {
   images?: SongImage[];
   arrangements?: ArrangementRow[];
   has_score?: boolean;
+  /** Any arrangement track has a TAB (score document or legacy tab text). */
+  has_tab?: boolean | number;
   has_gp_file?: boolean;
   has_master?: boolean;
   preview_audio_url?: string | null;

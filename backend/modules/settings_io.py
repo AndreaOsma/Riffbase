@@ -37,6 +37,8 @@ def read_branding_settings(conn: sqlite3.Connection) -> dict[str, object]:
     theme_custom_json = get_setting(conn, "branding.theme_custom_json")
     instagram_embed_url = get_setting(conn, "branding.instagram_embed_url")
     band_lore = get_setting(conn, "branding.band_lore")
+    act_type_raw = get_setting(conn, "branding.act_type")
+    effective_act_type = act_type_raw if act_type_raw in ("band", "solo") else "band"
     effective_band_name = (band_name_override or "").strip() or RIFFBASE_BAND_NAME
     effective_brand_title = (brand_title_override or "").strip() or effective_band_name
     band_switcher_raw = (get_setting(conn, "branding.band_switcher_json") or "").strip()
@@ -62,6 +64,7 @@ def read_branding_settings(conn: sqlite3.Connection) -> dict[str, object]:
         "instagram_embed_url": (instagram_embed_url or "").strip(),
         "band_lore": (band_lore or "").strip(),
         "band_switcher": band_switcher,
+        "act_type": effective_act_type,
     }
 
 
@@ -154,13 +157,5 @@ def read_advanced_settings(conn: sqlite3.Connection) -> dict[str, object]:
             "contact_email_default": (get_setting(conn, "advanced.licensing.contact_email_default") or "").strip(),
             "pro_default": (get_setting(conn, "advanced.licensing.pro_default") or "").strip(),
             "notes_default": (get_setting(conn, "advanced.licensing.notes_default") or "").strip(),
-        }
-    if APP_RUNTIME == "saas":
-        data["saas_gifts"] = {
-            "default_seats": parse_setting_int(get_setting(conn, "advanced.saas_gifts.default_seats"), 5, 1, 500),
-            "default_duration_days": parse_setting_int(
-                get_setting(conn, "advanced.saas_gifts.default_duration_days"), 365, 1, 3650
-            ),
-            "auto_expire": parse_setting_bool(get_setting(conn, "advanced.saas_gifts.auto_expire"), True),
         }
     return data

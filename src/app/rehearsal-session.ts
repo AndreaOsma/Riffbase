@@ -57,6 +57,7 @@ import {
 import { RS, SCORE_ZOOM_MIN, SCORE_ZOOM_MAX } from "./rehearsal-state";
 import { clampScoreZoom } from "./studio-bootstrap";
 import { updateSongGpAttachUi } from "./song-gp-attach";
+import { icon } from "../utils/icons";
 
 const API_RECORDINGS = (sid: string) => `${API_SONGS}/${sid}/recordings`;
 
@@ -120,7 +121,7 @@ export async function syncSongDurationFromNotation(sid: string): Promise<number 
   if (seconds == null) return null;
   await fetchOk(`${API_SONGS}/${sid}`, {
     method: "PATCH",
-    credentials: "same-origin",
+    credentials: "include",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ duration_seconds: seconds }),
   });
@@ -248,7 +249,7 @@ export async function persistScore(silent = false): Promise<boolean> {
       // Fallback for song-level (legacy)
       await fetchOk(`${API_SONGS}/${sid}/musicxml`, {
         method: "PUT",
-        credentials: "same-origin",
+        credentials: "include",
         headers: { "Content-Type": "application/vnd.recordare.musicxml+xml" },
         body: RS.currentScoreXml,
       });
@@ -475,11 +476,17 @@ export function resolveTabSimPreset(instrument: TabInstrument, prefs: RehearsalP
   return prefs.tabSimPresetGuitar;
 }
 
+/** Botón de simular: el de la partitura lleva icono + «Reproducir»; el resto, solo texto. */
+function setSimButton(button: HTMLButtonElement, playing: boolean): void {
+  if (button.id === "btn-notation-simulate") button.innerHTML = `${icon(playing ? "stop" : "play", { size: 16 })} ${escapeHtml(playing ? t("tabSimStopSimulator") : t("scoreTabPlay"))}`;
+  else button.textContent = playing ? t("tabSimStopSimulator") : t("scoreTabSimulate");
+}
+
 export function stopTabSimulation(button?: HTMLButtonElement | null, status?: string): void {
   const resolved = status ?? t("scoreTabReady");
   RS.tabSimEngine?.stop(resolved);
   RS.tabSimPlaying = false;
-  if (button) button.textContent = button.id === "btn-notation-simulate" ? "▶" : t("scoreTabSimulate");
+  if (button) setSimButton(button, false);
   setElementTextById("tab-play-step", t("scoreTabStepDash"));
   setTabStatus(resolved);
   const wrap = document.getElementById("tab-active-ruler-wrap");
@@ -503,7 +510,7 @@ export async function startTabSimulation(
     return RS.audioContext;
   });
   RS.tabSimPlaying = true;
-  if (button) button.textContent = button.id === "btn-notation-simulate" ? "■" : t("tabSimStopSimulator");
+  if (button) setSimButton(button, true);
   const started = await RS.tabSimEngine.start(matrix, instrument, {
     ...settings,
     onStep: (step) => {
@@ -516,7 +523,7 @@ export async function startTabSimulation(
     },
     onState: (playing, message) => {
       RS.tabSimPlaying = playing;
-      if (!playing && button) button.textContent = button.id === "btn-notation-simulate" ? "▶" : t("scoreTabSimulate");
+      if (!playing && button) setSimButton(button, false);
       
       let localized = message;
       if (message === "Loading...") localized = t("tabSimLoading");
@@ -532,7 +539,7 @@ export async function startTabSimulation(
   });
   if (!started) {
     RS.tabSimPlaying = false;
-    if (button) button.textContent = button.id === "btn-notation-simulate" ? "▶" : t("scoreTabSimulate");
+    if (button) setSimButton(button, false);
     setTabStatus(t("tabStatusNoSimData"));
     return false;
   }
@@ -737,7 +744,7 @@ export async function initSongLinkage(
     try {
       const members = await fetchJson<Array<{ email?: string; name?: string; instruments?: string[]; instrument?: string; active?: number }>>(
         API_MEMBERS,
-        { credentials: "same-origin" },
+        { credentials: "include" },
       );
       const row = (members || []).find((m) => {
         if (Number(m?.active || 1) === 0) return false;
@@ -783,11 +790,11 @@ export async function initSongLinkage(
     if (!pickedTrack) return;
 
     // Load attached tab exchange file if available (non-blocking)
-    const song = await fetchJson<SongRow>(`${API_SONGS}/${sid}`, { credentials: "same-origin" }).catch(() => null);
+    const song = await fetchJson<SongRow>(`${API_SONGS}/${sid}`, { credentials: "include" }).catch(() => null);
     if (song?.lyrics?.trim()) RS.currentSongLyricsRaw = song.lyrics;
     if (song?.has_gp_file) {
       try {
-        const gpResp = await fetch(`${API_SONGS}/${sid}/gpfile`, { credentials: "same-origin" });
+        const gpResp = await fetch(`${API_SONGS}/${sid}/gpfile`, { credentials: "include" });
         if (gpResp.ok) {
           const buf = await gpResp.arrayBuffer();
           RS.gpFileBytes = new Uint8Array(buf);
@@ -861,6 +868,27 @@ export async function initSongLinkage(
     applyPendingBassTabForSong(sid);
     renderArrangementTrackStrip();
     syncTabInstrumentSelect();
+    await mountTrackScoreDoc(pickedTrack, song);
+  };
+
+  /** New alphaTab editor for guitar / bass tracks; the classic canvas stays for other instruments. */
+  const mountTrackScoreDoc = async (trackId: string, song: SongRow | null) => {
+    const { bindLegacyNote, isScoreDocEnabled, mountScoreDocForTrack } = await import("./score-doc-view");
+    const row = currentTracks.find((tr) => String(tr.id) === trackId);
+    const tabInst = String(tabInstrument?.value || "");
+    const instrument = tabInst && tabInst !== "guitar" ? tabInst : String(row?.instrument || tabInst || "guitar");
+    const ok = await mountScoreDocForTrack({
+      trackId,
+      instrument,
+      tabText: tabEditor?.value || "",
+      songTitle: String(song?.title || ""),
+      bpm: Number(song?.bpm) || RS.rehearsalBpm,
+      gpBytes: RS.gpFileBytes,
+      sections: buildSectionRanges(song?.lyrics),
+    });
+    const note = document.getElementById("score-doc-legacy-note");
+    if (note) note.hidden = ok || isScoreDocEnabled() || !["guitar", "bass", "guitar7", "bass5"].includes(instrument);
+    if (note && !note.hidden) bindLegacyNote();
   };
 
   const syncArrangementContext = async (sid: string, forceArrangementId?: string, forceTrackId?: string) => {
@@ -875,7 +903,7 @@ export async function initSongLinkage(
     await syncTrackContext(sid, forceTrackId);
   };
   let songs: SongRow[] = [];
-  try { songs = await fetchJson<SongRow[]>(API_SONGS, { credentials: "same-origin" }); } catch { }
+  try { songs = await fetchJson<SongRow[]>(API_SONGS, { credentials: "include" }); } catch { }
   sel.innerHTML = `<option value="">${songs.length ? t("songChoose") : t("songEmpty")}</option>`;
   songs.forEach(s => { const o = document.createElement("option"); o.value = String(s.id); o.textContent = s.title; sel.appendChild(o); });
   sel.addEventListener("change", async () => {
@@ -894,7 +922,7 @@ export async function initSongLinkage(
       setTabStatus(t("tabStatusLoaded"));
       errEl.textContent = "";
       try {
-        const song = await fetchJson<SongRow>(`${API_SONGS}/${sid}`, { credentials: "same-origin" });
+        const song = await fetchJson<SongRow>(`${API_SONGS}/${sid}`, { credentials: "include" });
         RS.currentSongLyricsRaw = song?.lyrics || "[]";
         if (tabEditor && tabInstrument && RS.currentSongLyricsRaw.trim() && RS.currentSongLyricsRaw !== "[]") {
           const inst = (tabInstrument.value || "guitar") as TabInstrument;
@@ -927,8 +955,8 @@ export async function initSongLinkage(
         RS.selectedToneAssetId = "";
         refreshToneSimSelect(tabInstrument?.value as TabInstrument | undefined);
         RS.rehearsalBpm = Math.max(40, Number.parseInt(String(song?.bpm ?? "120"), 10) || 120);
-        const countInBeats = Number(song?.intro_count_in ?? 0);
-        if (countInBeats > 0) playCountIn(RS.rehearsalBpm, countInBeats);
+        // Count-in is played when the user presses play, not when the song is selected.
+        RS.songCountInBeats = Math.max(0, Math.min(16, Number(song?.intro_count_in ?? 0) || 0));
 
         updateTechnicalHeader(song?.title || "...", song?.artist || "", song?.key_center || "", RS.rehearsalBpm);
 
@@ -967,7 +995,7 @@ export async function initSongLinkage(
       if (sectionSelect && RS.rehearsalSections.length && prefs.lastLoopSectionIdx >= 0 && prefs.lastLoopSectionIdx < RS.rehearsalSections.length) {
         sectionSelect.value = String(prefs.lastLoopSectionIdx);
       }
-      const r_rec = await fetch(API_RECORDINGS(sid), { credentials: "same-origin" });
+      const r_rec = await fetch(API_RECORDINGS(sid), { credentials: "include" });
       if (r_rec.ok) {
         const recs: RecordingRow[] = await r_rec.json(); const pref = recs.find((rx) => rx.is_preferred) || recs[0];
         if (pref) { loadAudioFromUrl(pref.url); if (btnPlay) btnPlay.disabled = false; (document.getElementById("dock-play") as any).disabled = false; }
@@ -1062,7 +1090,7 @@ export async function initSongLinkage(
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ bpm: RS.rehearsalBpm }),
-          credentials: "same-origin"
+          credentials: "include"
        });
        await syncSongDurationFromNotation(sid);
     }
@@ -1098,8 +1126,12 @@ export async function bumpScoreZoomAndApply(delta: number): Promise<void> {
   await applyScoreZoom();
 }
 
-export function playCountIn(bpm: number, beats: number): void {
-  if (beats <= 0 || bpm <= 0) return;
+/** Clicks `beats` times at `bpm`, then calls `then` on the downbeat after the last click. */
+export function playCountIn(bpm: number, beats: number, then?: () => void): void {
+  if (beats <= 0 || bpm <= 0) {
+    then?.();
+    return;
+  }
   if (!RS.audioContext) RS.audioContext = new AudioContext();
   const ctx = RS.audioContext;
   const ms = (60 / bpm) * 1000;
@@ -1116,6 +1148,7 @@ export function playCountIn(bpm: number, beats: number): void {
     osc.stop(ctx.currentTime + 0.05);
     fired += 1;
     if (fired < beats) setTimeout(fireClick, ms);
+    else if (then) setTimeout(then, ms);
   };
   fireClick();
 }

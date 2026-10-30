@@ -7,6 +7,7 @@ import { t } from "../../i18n";
 import type { ShowToast } from "../../types/api";
 import { escapeHtml } from "../../utils/sanitize";
 import type { SongRow } from "./types";
+import { icon } from "../../utils/icons";
 
 export type RegistrationAuthor = {
   name: string;
@@ -92,7 +93,7 @@ export function mountRegistrationAuthorsEditor(
           <input type="text" class="reg-author-name" value="${escapeHtml(a.name)}" placeholder="${escapeHtml(t("regAuthorNamePh"))}" />
           <select class="reg-author-role">${roleOptionsMarkup(a.role)}</select>
           <input type="number" class="reg-author-percent" min="0" max="100" value="${a.percent}" aria-label="%" />
-          <button type="button" class="btn btn-ghost btn-compact reg-author-remove" style="color:#ff8080;">✕</button>
+          <button type="button" class="btn btn-danger btn-compact reg-author-remove" aria-label="${t("regAuthorRemove")}" title="${t("regAuthorRemove")}">${icon("close", { size: 14 })}</button>
         </div>`,
             )
             .join("");
@@ -170,10 +171,10 @@ export function openRegistrationPackageModal(
 
   const checklistHtml = items
     .map((item) => {
-      const icon = item.ok ? "✓" : item.required ? "○" : "·";
+      const glyph = icon(item.ok ? "check" : item.required ? "circle" : "dot", { size: 14 });
       const color = item.ok ? "var(--accent)" : item.required ? "#ff9f7a" : "var(--muted)";
       return `<li style="display:flex; gap:0.5rem; align-items:flex-start; color:${color}; font-size:0.85rem;">
-        <span style="flex-shrink:0; width:1rem;">${icon}</span>
+        <span style="flex-shrink:0; width:1rem; line-height:0; padding-top:0.15rem;" aria-hidden="true">${glyph}</span>
         <span>${escapeHtml(t(item.key as Parameters<typeof t>[0]))}${item.required ? "" : ` <em style="font-size:0.75rem; color:var(--muted);">(${escapeHtml(t("regCheckOptional"))})</em>`}</span>
       </li>`;
     })
@@ -204,7 +205,7 @@ export function openRegistrationPackageModal(
     btn.textContent = t("btnExporting");
     try {
       if (onBeforeDownload) await onBeforeDownload();
-      const response = await fetch(`${API_SONGS}/${sid}/registration-package.zip`, { credentials: "same-origin" });
+      const response = await fetch(`${API_SONGS}/${sid}/registration-package.zip`, { credentials: "include" });
       if (!response.ok) throw new Error("registration_package_failed");
       const blob = await response.blob();
       const href = URL.createObjectURL(blob);

@@ -35,7 +35,7 @@ def register_fleet_routes(app: Flask, limiter: Limiter, logger: logging.Logger) 
         band_key = validate_band_key(data.get("band_key"))
         band_name = required_text_guarded(data, "band_name", 140)
         public_host = required_text_guarded(data, "public_host", 220)
-        seat_limit = int(data.get("seat_limit") or 5)
+        seat_limit = int(data.get("seat_limit") or 0)  # 0 = unlimited
         instance_url = f"https://{public_host}".rstrip("/")
 
         script = Path(__file__).resolve().parents[2] / "deploy" / "scripts" / "provision-band.sh"

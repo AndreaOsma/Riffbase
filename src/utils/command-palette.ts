@@ -6,6 +6,7 @@ import { fetchJson } from "./http";
 import { API_SONGS, API_EVENTS } from "../config";
 import { escapeHtml } from "./sanitize";
 import { t } from "../i18n";
+import { icon } from "./icons";
 
 export function initCommandPalette() {
   const overlay = document.createElement("div");
@@ -59,16 +60,16 @@ export function initCommandPalette() {
     
     try {
       const [songs, evs] = await Promise.all([
-        fetchJson<any[]>(API_SONGS, { credentials: "same-origin" }),
-        fetchJson<any[]>(API_EVENTS, { credentials: "same-origin" })
+        fetchJson<any[]>(API_SONGS, { credentials: "include" }),
+        fetchJson<any[]>(API_EVENTS, { credentials: "include" })
       ]);
 
       const resSongs = songs.filter(s => s.title.toLowerCase().includes(q)).slice(0, 5);
       const resEvs = evs.filter(e => e.title.toLowerCase().includes(q)).slice(0, 5);
 
       resultsCont.innerHTML = `
-        ${resSongs.map(s => `<div class="palette-item" data-url="/?view=song&song=${s.id}">🎼 ${escapeHtml(s.title)} <span style="font-size:0.7rem; opacity:0.5; margin-left:auto;">${t("genericSong")}</span></div>`).join("")}
-        ${resEvs.map(e => `<div class="palette-item" data-url="/?view=event&event=${e.id}">📅 ${escapeHtml(e.title)} <span style="font-size:0.7rem; opacity:0.5; margin-left:auto;">${t("menuEvent")}</span></div>`).join("")}
+        ${resSongs.map(s => `<div class="palette-item" data-url="/?view=song&song=${s.id}">${icon("score", { size: 16 })} ${escapeHtml(s.title)} <span style="font-size:0.7rem; opacity:0.5; margin-left:auto;">${t("genericSong")}</span></div>`).join("")}
+        ${resEvs.map(e => `<div class="palette-item" data-url="/?view=event&event=${e.id}">${icon("calendar", { size: 16 })} ${escapeHtml(e.title)} <span style="font-size:0.7rem; opacity:0.5; margin-left:auto;">${t("menuEvent")}</span></div>`).join("")}
       `;
 
       document.querySelectorAll(".palette-item").forEach(item => {

@@ -79,6 +79,19 @@ export function songTypeListMarkup(
   return `<span class="song-type-list-label" style="font-size:${fontSize}; color:var(--muted); flex-shrink:0;">${escapeHtml(label)}</span>`;
 }
 
+/** Parses a "m:ss" or "mm:ss" user input into whole seconds, or null if
+ * blank/unparseable — used by the quick song-create prompt. */
+export function parseMmSsDuration(input: string): number | null {
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+  const m = trimmed.match(/^(\d+):([0-5]?\d)$/);
+  if (!m) return null;
+  const minutes = Number(m[1]);
+  const seconds = Number(m[2]);
+  const total = minutes * 60 + seconds;
+  return total > 0 ? total : null;
+}
+
 /** Compact m:ss label for song list rows when duration_seconds is set. */
 export function songDurationListMarkup(
   durationSeconds: number | null | undefined,

@@ -2,6 +2,7 @@
  * SPA mount: auth gate, shell, link interception, and view dispatch.
  */
 
+import { focusNewPage } from "../utils/route-a11y";
 import { applyBandSkin } from "./band-skin";
 import {
   applyPersistedScoreZoom,
@@ -59,7 +60,10 @@ function bindSpaLinkNavigation(remount: () => void, routeIndex: string): void {
       navigateSPA(link.href, remount, routeIndex);
     }
   });
-  window.addEventListener("popstate", () => void remount());
+  window.addEventListener("popstate", () => {
+    void remount();
+    focusNewPage();
+  });
   _spaLinksBound = true;
 }
 
@@ -69,6 +73,7 @@ export function navigateSPA(url: string, remount: () => void, routeIndex: string
   window.history.pushState({}, "", targetUrl.href);
   void remount();
   closeShellMenu();
+  focusNewPage();
   updateShellNavActiveState(routeIndex);
   void import("./mobile-chrome").then(({ updateMobileTopbar }) => {
     const shellTitle = document.title.replace(/\s*—\s*.+$/, "").trim();
@@ -108,7 +113,7 @@ export async function mountStudio(options: StudioMountOptions): Promise<void> {
       band_skin?: string;
       native_auth_enabled?: boolean;
       module_visibility?: { hide_scores?: boolean };
-    }>(API_RUNTIME_FEATURES, { credentials: "same-origin" }).catch(() => null);
+    }>(API_RUNTIME_FEATURES, { credentials: "include" }).catch(() => null);
 
     const [runtimeForAuth, authMethod] = await Promise.all([
       runtimePromise,
@@ -120,6 +125,9 @@ export async function mountStudio(options: StudioMountOptions): Promise<void> {
     deferAfterFirstPaint(() => {
       void import("../services/transcription-background").then(({ resumeTranscriptionFromStorage }) => {
         resumeTranscriptionFromStorage();
+      });
+      void import("./appearance-mode").then(({ syncAppearanceFromServer }) => {
+        void syncAppearanceFromServer();
       });
     });
 

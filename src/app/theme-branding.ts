@@ -2,11 +2,11 @@
  * Fetches runtime branding/theme from the API and applies CSS variables to the document.
  */
 
-import { setRuntimeBrandingNames } from "./runtime-branding-state";
+import { setRuntimeBrandingNames, setRuntimeActType } from "./runtime-branding-state";
 import { fetchJson } from "../utils/http";
 import { reapplyStoredAppearance } from "./appearance-mode";
 import { API_SETTINGS, BAND_NAME } from "../config";
-import type { BrandingSettings, ThemeCustom, ThemePreset } from "../types/studio";
+import type { ActType, BrandingSettings, ThemeCustom, ThemePreset } from "../types/studio";
 
 const THEME_TOKEN_KEYS: Array<keyof ThemeCustom> = [
   "bg",
@@ -61,13 +61,15 @@ const PRESET_THEME_VARS: Record<Exclude<ThemePreset, "dark" | "light" | "custom"
 export type RuntimeBranding = {
   bandName: string;
   brandTitle: string;
+  actType: ActType;
 };
 
 export function createInitialRuntimeBranding(env: ImportMetaEnv, topbarDefault: string): RuntimeBranding {
   const bandName = BAND_NAME || "BAND";
   const brandTitle = (env.VITE_BRAND_TITLE || "").trim() || bandName || topbarDefault;
   setRuntimeBrandingNames(bandName, brandTitle);
-  return { bandName, brandTitle };
+  setRuntimeActType("band");
+  return { bandName, brandTitle, actType: "band" };
 }
 
 export function parseThemeCustom(rawJson: string | undefined): ThemeCustom {
@@ -182,7 +184,9 @@ export function applyFavicon(settings: BrandingSettings): void {
 export function applyRuntimeBranding(branding: RuntimeBranding, settings: BrandingSettings): void {
   branding.bandName = (settings.band_name || "").trim() || BAND_NAME || "BAND";
   branding.brandTitle = (settings.brand_title || "").trim() || branding.bandName;
+  branding.actType = settings.act_type === "solo" ? "solo" : "band";
   setRuntimeBrandingNames(branding.bandName, branding.brandTitle);
+  setRuntimeActType(branding.actType);
   window.dispatchEvent(new CustomEvent("studio-branding-updated"));
   const topbarBrand = document.getElementById("topbar-brand");
   if (topbarBrand) topbarBrand.textContent = branding.brandTitle;
@@ -196,7 +200,7 @@ export function applyRuntimeBranding(branding: RuntimeBranding, settings: Brandi
 
 export async function refreshBrandingFromServer(branding: RuntimeBranding): Promise<void> {
   try {
-    const settings = await fetchJson<BrandingSettings>(`${API_SETTINGS}/branding`, { credentials: "same-origin" });
+    const settings = await fetchJson<BrandingSettings>(`${API_SETTINGS}/branding`, { credentials: "include" });
     applyRuntimeBranding(branding, settings);
   } catch {
     applyThemePreset("dark", {});

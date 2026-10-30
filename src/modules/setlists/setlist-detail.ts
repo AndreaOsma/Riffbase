@@ -12,6 +12,7 @@ import { confirmAction } from "../../utils/ui";
 import { formatDuration, formatLyricsForPerformance, parseSectionNames } from "./format-utils";
 import type { EventRow, SetlistDetailRow, SetlistEventRef, SetlistSongRef, ShowToast } from "../../types/api";
 import type { SongRow } from "../songs/types";
+import { icon } from "../../utils/icons";
 
 export const renderSetlistDetail = (container: HTMLElement, set_id: string, showToast: ShowToast, hideScoresModule = false) => {
   const transitionStorageKey = `setlist-transition-notes-${set_id}`;
@@ -50,9 +51,9 @@ export const renderSetlistDetail = (container: HTMLElement, set_id: string, show
     const params = new URLSearchParams(window.location.search);
     const autoOpenPerformance = params.get("open_performance") === "1";
     const [set, evs, allS] = await Promise.all([
-      fetchJson<SetlistDetailRow>(`${API_SETLISTS}/${set_id}`, { credentials: "same-origin" }),
-      fetchJson<EventRow[]>(API_EVENTS, { credentials: "same-origin" }),
-      fetchJson<SongRow[]>(API_SONGS, { credentials: "same-origin" })
+      fetchJson<SetlistDetailRow>(`${API_SETLISTS}/${set_id}`, { credentials: "include" }),
+      fetchJson<EventRow[]>(API_EVENTS, { credentials: "include" }),
+      fetchJson<SongRow[]>(API_SONGS, { credentials: "include" })
     ]);
 
     const songs = set.songs || [];
@@ -95,7 +96,7 @@ export const renderSetlistDetail = (container: HTMLElement, set_id: string, show
             <div id="setlist-events-list" class="stack" style="gap:0.5rem; margin-bottom:1rem;">
                ${(set.events || []).map((e: SetlistEventRef) => `
                  <div class="panel" style="background:rgba(255,255,255,0.02); font-size:0.8rem; padding:0.5rem;">
-                   <a href="/?view=event&event=${e.id}" style="color:var(--accent); text-decoration:none;">📅 ${escapeHtml(e.event_date)} - ${escapeHtml(e.title)}</a>
+                   <a href="/?view=event&event=${e.id}" style="color:var(--accent); text-decoration:none;">${icon("calendar", { size: 14 })} ${escapeHtml(e.event_date)} - ${escapeHtml(e.title)}</a>
                  </div>
                `).join("") || `<p style="font-size:0.8rem; color:var(--muted);">${t("setlistNoLinkedEvents")}</p>`}
             </div>
@@ -142,7 +143,7 @@ export const renderSetlistDetail = (container: HTMLElement, set_id: string, show
       songOutcomes.set(songId, outcome);
       await fetchOk(`${API_SETLISTS}/${set_id}`, {
         method: "PATCH",
-        credentials: "same-origin",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ song_outcome: { song_id: songId, outcome } }),
       }).catch(() => {/* best-effort */});
@@ -150,7 +151,7 @@ export const renderSetlistDetail = (container: HTMLElement, set_id: string, show
     const loadSongDetail = async (songId: number) => {
       const cached = detailCache.get(songId);
       if (cached) return cached;
-      const detail = await fetchJson<SongRow>(`${API_SONGS}/${songId}`, { credentials: "same-origin" });
+      const detail = await fetchJson<SongRow>(`${API_SONGS}/${songId}`, { credentials: "include" });
       detailCache.set(songId, detail);
       return detail;
     };
@@ -196,8 +197,8 @@ export const renderSetlistDetail = (container: HTMLElement, set_id: string, show
               <div class="performance-index">${perfIndex + 1}/${songs.length}</div>
               <h1>${escapeHtml(current.title || t("untitled"))}</h1>
               <p class="performance-meta">
-                ${Number(current.duration_seconds) > 0 ? `⏱ ${formatDuration(Number(current.duration_seconds))}` : t("perfNoDurationMeta")} · 
-                ${shownKey ? `🎼 ${escapeHtml(shownKey)}` : t("perfKeyDash")} · 
+                ${Number(current.duration_seconds) > 0 ? `${icon("timer", { size: 14 })} ${formatDuration(Number(current.duration_seconds))}` : t("perfNoDurationMeta")} · 
+                ${shownKey ? `${icon("music", { size: 14 })} ${escapeHtml(shownKey)}` : t("perfKeyDash")} · 
                 ${Number.isFinite(current.capo_position) ? t("perfCapoLabel", { capo: current.capo_position ?? 0 }) : t("perfCapoDash")} ·
                 ${current.tuning ? `${t("scoreGroupTune")} ${escapeHtml(current.tuning)}` : t("perfTuningDash")}
               </p>
@@ -207,9 +208,9 @@ export const renderSetlistDetail = (container: HTMLElement, set_id: string, show
                 <button class="btn btn-ghost btn-compact" id="btn-perf-transpose-up">+1</button>
                 <button class="btn btn-ghost btn-compact" id="btn-perf-transpose-reset">${t("perfTransposeReset")}</button>
               </div>
-              ${current.keyboard_patch ? `<p class="performance-note">🎹 ${escapeHtml(current.keyboard_patch)}</p>` : ""}
-              ${Number.isFinite(current.intro_count_in) ? `<p class="performance-note">🪘 ${t("perfCountInLabel", { count: current.intro_count_in ?? 0 })}</p>` : ""}
-              ${current.vocal_notes ? `<p class="performance-note">🎤 ${escapeHtml(current.vocal_notes)}</p>` : ""}
+              ${current.keyboard_patch ? `<p class="performance-note">${icon("piano", { size: 16 })} ${escapeHtml(current.keyboard_patch)}</p>` : ""}
+              ${Number.isFinite(current.intro_count_in) ? `<p class="performance-note">${icon("drum", { size: 16 })} ${t("perfCountInLabel", { count: current.intro_count_in ?? 0 })}</p>` : ""}
+              ${current.vocal_notes ? `<p class="performance-note">${icon("vocals", { size: 16 })} ${escapeHtml(current.vocal_notes)}</p>` : ""}
               ${currentTransition ? `<p class="performance-transition">⇢ ${escapeHtml(currentTransition)}</p>` : ""}
               <div>
                 <div style="display:flex; gap:0.45rem; flex-wrap:wrap;">
@@ -226,9 +227,9 @@ export const renderSetlistDetail = (container: HTMLElement, set_id: string, show
               <div class="performance-actions">
                 <button class="btn btn-ghost" id="btn-perf-prev" ${perfIndex === 0 ? "disabled" : ""}>${t("perfPrev")}</button>
                 <div style="display:flex; gap:0.3rem;">
-                  <button class="btn btn-compact ${songOutcomes.get(current.id) === "played" ? "btn-primary" : "btn-ghost"}" id="btn-perf-outcome-played" title="${t("perfOutcomePlayed")}">✓</button>
+                  <button class="btn btn-compact ${songOutcomes.get(current.id) === "played" ? "btn-primary" : "btn-ghost"}" id="btn-perf-outcome-played" title="${t("perfOutcomePlayed")}" aria-label="${t("perfOutcomePlayed")}">${icon("check")}</button>
                   <button class="btn btn-compact ${songOutcomes.get(current.id) === "partial" ? "btn-primary" : "btn-ghost"}" id="btn-perf-outcome-partial" title="${t("perfOutcomePartial")}">~</button>
-                  <button class="btn btn-compact ${songOutcomes.get(current.id) === "skipped" ? "btn-primary" : "btn-ghost"}" id="btn-perf-outcome-skipped" title="${t("perfOutcomeSkipped")}">✗</button>
+                  <button class="btn btn-compact ${songOutcomes.get(current.id) === "skipped" ? "btn-primary" : "btn-ghost"}" id="btn-perf-outcome-skipped" title="${t("perfOutcomeSkipped")}" aria-label="${t("perfOutcomeSkipped")}">${icon("close")}</button>
                 </div>
                 <button class="btn btn-primary" id="btn-perf-next" ${perfIndex >= songs.length - 1 ? "disabled" : ""}>${t("perfNext")}</button>
               </div>
@@ -340,7 +341,7 @@ export const renderSetlistDetail = (container: HTMLElement, set_id: string, show
         <input type="text" class="transition-inline-input" data-transition-song="${songId}"
           placeholder="${escapeHtml(t("setlistTransitionAddBtn"))}"
           value="${escapeHtml(note)}" />
-        ${hasNote ? `<button class="btn btn-ghost btn-compact btn-clear-trans" data-trans-song="${songId}" title="Borrar nota">✕</button>` : ""}
+        ${hasNote ? `<button class="btn btn-ghost btn-compact btn-clear-trans" data-trans-song="${songId}" title="Borrar nota" aria-label="Borrar nota">${icon("close", { size: 14 })}</button>` : ""}
       </div>`;
     };
 
@@ -353,8 +354,8 @@ export const renderSetlistDetail = (container: HTMLElement, set_id: string, show
             <span style="font-size:0.72rem; color:var(--muted);">${Number(s.duration_seconds) > 0 ? formatDuration(Number(s.duration_seconds)) : t("setlistNoDuration")}</span>
           </div>
           <div style="display:flex; gap:0.4rem; align-items:center;">
-            <a class="btn btn-ghost btn-compact" href="/?song=${s.id}&score_setlist=${set_id}&score_idx=${idx}${linkedEventId ? `&score_event=${linkedEventId}` : ""}">🎼</a>
-            <button class="btn btn-ghost btn-compact del-set-s" data-sid="${s.id}">✕</button>
+            <a class="btn btn-ghost btn-compact" href="/?song=${s.id}&score_setlist=${set_id}&score_idx=${idx}${linkedEventId ? `&score_event=${linkedEventId}` : ""}" aria-label="${escapeHtml(t("playerViewScore"))}">${icon("score", { size: 16 })}</a>
+            <button class="btn btn-ghost btn-compact del-set-s" data-sid="${s.id}" aria-label="${t("genericDelete")}">${icon("close", { size: 14 })}</button>
           </div>
         </div>`;
         if (idx < songs.length - 1) return songRow + renderTransitionSlot(String(s.id), notes);
@@ -388,7 +389,8 @@ export const renderSetlistDetail = (container: HTMLElement, set_id: string, show
           btn.className = "btn btn-ghost btn-compact btn-clear-trans";
           btn.dataset.transSong = songId;
           btn.title = "Borrar nota";
-          btn.textContent = "✕";
+          btn.setAttribute("aria-label", "Borrar nota");
+          btn.innerHTML = icon("close", { size: 14 });
           slot.appendChild(btn);
         } else if (!value && hadNote) {
           slot.classList.remove("has-note");
@@ -454,7 +456,7 @@ export const renderSetlistDetail = (container: HTMLElement, set_id: string, show
     }
 
     const saveNewOrder = async (ids: (string|undefined)[]) => {
-       await fetchOk(`${API_SETLISTS}/${set_id}`, { method: "PATCH", headers: {"Content-Type":"application/json"}, body: JSON.stringify({song_order: ids}), credentials: "same-origin"});
+       await fetchOk(`${API_SETLISTS}/${set_id}`, { method: "PATCH", headers: {"Content-Type":"application/json"}, body: JSON.stringify({song_order: ids}), credentials: "include"});
        fetchSet(); // Reload so slot numbers stay in sync
        showToast(t("toastOrderSaved"), "success", 1000);
     };
@@ -462,7 +464,7 @@ export const renderSetlistDetail = (container: HTMLElement, set_id: string, show
     // Toolbar actions
     document.getElementById("btn-add-s-set")?.addEventListener("click", async () => {
       const sid = (document.getElementById("sel-add-s-set") as any).value;
-      await fetchOk(`${API_SETLISTS}/${set_id}`, { method: "PATCH", headers: {"Content-Type":"application/json"}, body: JSON.stringify({add_song: sid}), credentials: "same-origin"});
+      await fetchOk(`${API_SETLISTS}/${set_id}`, { method: "PATCH", headers: {"Content-Type":"application/json"}, body: JSON.stringify({add_song: sid}), credentials: "include"});
       fetchSet();
     });
 
@@ -478,7 +480,7 @@ export const renderSetlistDetail = (container: HTMLElement, set_id: string, show
       scheduleUndoableDelete({
         pendingMessage: t("setlistSongPendingRemove"),
         onCommit: async () => {
-          await fetchOk(`${API_SETLISTS}/${set_id}`, { method: "PATCH", headers: {"Content-Type":"application/json"}, body: JSON.stringify({remove_song: sid}), credentials: "same-origin"});
+          await fetchOk(`${API_SETLISTS}/${set_id}`, { method: "PATCH", headers: {"Content-Type":"application/json"}, body: JSON.stringify({remove_song: sid}), credentials: "include"});
           fetchSet();
         },
         onUndoMessage: t("setlistSongRemoveKept"),
@@ -489,7 +491,7 @@ export const renderSetlistDetail = (container: HTMLElement, set_id: string, show
     document.getElementById("btn-link-ev")?.addEventListener("click", async () => {
       const eid = (document.getElementById("sel-ev-set") as any).value;
       if (!eid) return;
-      await fetchOk(`${API_EVENTS}/${eid}`, { method: "PATCH", headers: {"Content-Type":"application/json"}, body: JSON.stringify({setlist_id: set_id}), credentials: "same-origin"});
+      await fetchOk(`${API_EVENTS}/${eid}`, { method: "PATCH", headers: {"Content-Type":"application/json"}, body: JSON.stringify({setlist_id: set_id}), credentials: "include"});
       showToast(t("toastSetlistLinkedEvent"), "success");
       fetchSet();
     });
@@ -617,7 +619,7 @@ body{font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;background:#fff;col
 
       html += `<div class="print-bar">
   <span>riffbase · ${escapeHtml(set.title)}</span>
-  <button onclick="window.print()">Imprimir / Guardar PDF</button>
+  <button type="button" id="print-now">Imprimir / Guardar PDF</button>
 </div>
 </body></html>`;
       const blob = new Blob([html], { type: "text/html;charset=utf-8" });
@@ -629,6 +631,8 @@ body{font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;background:#fff;col
         return;
       }
       w.addEventListener("unload", () => URL.revokeObjectURL(url), { once: true });
+      // Sin onclick en el HTML (la CSP no deja scripts en línea): el botón se engancha desde aquí.
+      w.addEventListener("load", () => w.document.getElementById("print-now")?.addEventListener("click", () => w.print()), { once: true });
     });
 
     document.getElementById("btn-del-setlist")?.addEventListener("click", async () => {
@@ -642,7 +646,7 @@ body{font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;background:#fff;col
       scheduleUndoableDelete({
         pendingMessage: t("setlistPendingDelete"),
         onCommit: async () => {
-          await fetchOk(`${API_SETLISTS}/${set_id}`, { method: "DELETE", credentials: "same-origin"});
+          await fetchOk(`${API_SETLISTS}/${set_id}`, { method: "DELETE", credentials: "include"});
           location.href="/?view=setlists";
         },
         onUndoMessage: t("setlistNotDeleted")

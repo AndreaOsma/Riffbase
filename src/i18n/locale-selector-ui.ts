@@ -7,8 +7,8 @@ export function localeSelectorMarkup(selectId = DEFAULT_SELECT_ID): string {
   return `<label class="profile-lang-field">
     <span class="profile-lang-field__label">${t("memberProfileLanguageLabel")}</span>
     <select id="${selectId}" class="profile-lang-select" aria-label="${t("memberProfileLanguageLabel")}">
-      <option value="es">🇪🇸 ${t("localeNameEs")}</option>
-      <option value="en">🇬🇧 ${t("localeNameEn")}</option>
+      <option value="es">${t("localeNameEs")}</option>
+      <option value="en">${t("localeNameEn")}</option>
     </select>
   </label>`;
 }

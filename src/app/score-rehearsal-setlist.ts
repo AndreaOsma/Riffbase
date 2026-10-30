@@ -84,7 +84,7 @@ export function registerScoreSetlistPanel(deps: ScoreSetlistPanelDeps): void {
     contextEventLink.style.display = "";
     contextEventLink.href = `/?view=event&event=${scoreEventParam}`;
   }
-  void fetchJson<unknown>(`${API_SETLISTS}/${scoreSetlistParam}`, { credentials: "same-origin" })
+  void fetchJson<unknown>(`${API_SETLISTS}/${scoreSetlistParam}`, { credentials: "include" })
     .then((set) => {
       const s = set as { title?: string; songs?: { id: unknown; title?: string }[] };
       scoreContextTitle = String(s?.title || t("defaultSetlistTitle"));

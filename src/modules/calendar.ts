@@ -24,6 +24,7 @@ import {
   spansMultipleDays,
   validateEventSchedule,
 } from "../utils/event-schedule";
+import { icon } from "../utils/icons";
 
 export type TaskRef = { song_id: number; task_type: string; song_title?: string };
 
@@ -218,12 +219,12 @@ export const renderCalendar = (container: HTMLElement, showToast: ShowToast) => 
     let setlists: Array<{ id: number; title: string }> = [];
     let places: Place[] = [];
     try {
-      events = await fetchJson<BandEvent[]>(API_EVENTS, { credentials: "same-origin" });
+      events = await fetchJson<BandEvent[]>(API_EVENTS, { credentials: "include" });
     } catch {
       showToast(t("toastEventsLoadFail"), "error");
     }
     try {
-      setlists = await fetchJson<Array<{ id: number; title: string }>>(API_SETLISTS, { credentials: "same-origin" });
+      setlists = await fetchJson<Array<{ id: number; title: string }>>(API_SETLISTS, { credentials: "include" });
     } catch {
       // keep rendering even if setlists are unavailable
     }
@@ -387,13 +388,13 @@ export const renderCalendar = (container: HTMLElement, showToast: ShowToast) => 
                 <div class="calendar-event-item-main">
                   <strong class="calendar-event-title">${escapeHtml(e.title)}</strong>
                   <span class="calendar-event-meta">
-                    ${conflictIds.has(e.id) ? `<span class="calendar-event-warn" title="${escapeHtml(t("calConflictTooltip"))}">⚠️</span>` : ""}
+                    ${conflictIds.has(e.id) ? `<span class="calendar-event-warn" title="${escapeHtml(t("calConflictTooltip"))}" role="img" aria-label="${escapeHtml(t("calConflictTooltip"))}">${icon("alert", { size: 14 })}</span>` : ""}
                     ${timeLabel ? `<span class="calendar-event-time">${timeLabel}</span>` : ""}
                     ${overnight ? `<span class="calendar-event-overnight" title="${escapeHtml(t("calEventOvernightHint"))}">+1</span>` : ""}
                     ${e.series_id ? `<span class="calendar-event-series" title="${escapeHtml(t("calendarSeriesEventTitle"))}">↻</span>` : ""}
                   </span>
                 </div>
-                ${e.location ? `<span class="calendar-event-loc">📍 ${escapeHtml(e.location.split(",")[0])}</span>` : ""}
+                ${e.location ? `<span class="calendar-event-loc">${icon("pin", { size: 12 })} ${escapeHtml(e.location.split(",")[0])}</span>` : ""}
               </div>`;
             }).join("")}
               ${hiddenCount > 0 ? `<button type="button" class="calendar-day-more" data-date="${ds}">+${hiddenCount} ${t("calendarMoreEvents")}</button>` : ""}
@@ -407,6 +408,23 @@ export const renderCalendar = (container: HTMLElement, showToast: ShowToast) => 
 
     const formErrorEl = document.getElementById("event-form-error");
     if (formErrorEl) formErrorEl.style.display = "none";
+
+    // The iCal feed is now token-gated (a bare /calendar-feed would 401), so
+    // fetch the member-only tokenised URL and point the subscribe button at it.
+    void (async () => {
+      try {
+        const res = await fetch("/api/calendar/feed-url", { credentials: "include" });
+        if (!res.ok) return;
+        const { url } = (await res.json()) as { url?: string };
+        const btn = container.querySelector<HTMLAnchorElement>(".cal-ical-btn");
+        if (!btn || !url) return;
+        const u = new URL(url);
+        const isApple = /iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+        btn.href = isApple ? `webcal://${u.host}${u.pathname}${u.search}` : u.toString();
+      } catch {
+        /* leave the default href */
+      }
+    })();
 
     // Calendar controls
     document.getElementById("cal-today")?.addEventListener("click", () => { currDate = new Date(); drawCalendar(); });
@@ -665,13 +683,13 @@ export const renderCalendar = (container: HTMLElement, showToast: ShowToast) => 
               }
             : undefined;
         if (id) {
-          await fetchOk(`${API_EVENTS}/${id}`, { method: "PATCH", headers: {"Content-Type":"application/json"}, body: JSON.stringify(payload), credentials: "same-origin"});
+          await fetchOk(`${API_EVENTS}/${id}`, { method: "PATCH", headers: {"Content-Type":"application/json"}, body: JSON.stringify(payload), credentials: "include"});
         } else {
           await fetchOk(API_EVENTS, {
             method: "POST",
             headers: {"Content-Type":"application/json"},
             body: JSON.stringify(recurrence ? { ...payload, recurrence } : payload),
-            credentials: "same-origin"
+            credentials: "include"
           });
         }
         drawCalendar(); f.style.display="none";
@@ -700,7 +718,7 @@ export const renderCalendar = (container: HTMLElement, showToast: ShowToast) => 
       scheduleUndoableDelete({
         pendingMessage: t("calEventPendingDelete"),
         onCommit: async () => {
-          await fetchOk(`${API_EVENTS}/${id}`, { method: "DELETE", credentials: "same-origin" });
+          await fetchOk(`${API_EVENTS}/${id}`, { method: "DELETE", credentials: "include" });
           drawCalendar();
         },
         onUndoMessage: t("calEventDeleteCancelled"),
@@ -730,7 +748,7 @@ export const renderCalendar = (container: HTMLElement, showToast: ShowToast) => 
         method: "PATCH",
         headers: {"Content-Type":"application/json"},
         body: JSON.stringify({ changes: payload }),
-        credentials: "same-origin"
+        credentials: "include"
       });
       showToast(t("toastSeriesUpdated"), "success", 1400);
       drawCalendar();
@@ -760,7 +778,7 @@ export const renderCalendar = (container: HTMLElement, showToast: ShowToast) => 
         method: "PATCH",
         headers: {"Content-Type":"application/json"},
         body: JSON.stringify({ changes: payload, start_event_id: currentEventId }),
-        credentials: "same-origin"
+        credentials: "include"
       });
       showToast(t("toastSeriesUpdatedFromEvent"), "success", 1500);
       drawCalendar();
@@ -770,7 +788,7 @@ export const renderCalendar = (container: HTMLElement, showToast: ShowToast) => 
     delSeriesBtn?.addEventListener("click", async () => {
       const seriesId = selectedSeriesInput.value.trim();
       if (!seriesId) return;
-      await fetchOk(`${API_EVENTS}/series/${encodeURIComponent(seriesId)}`, { method: "DELETE", credentials: "same-origin" });
+      await fetchOk(`${API_EVENTS}/series/${encodeURIComponent(seriesId)}`, { method: "DELETE", credentials: "include" });
       showToast(t("toastSeriesDeleted"), "success", 1400);
       drawCalendar();
       f.style.display = "none";

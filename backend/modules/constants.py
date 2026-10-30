@@ -1,6 +1,8 @@
 """Environment-backed limits and feature flags for the Riffbase API."""
 from __future__ import annotations
 
+import hashlib
+import hmac
 import os
 
 # Canonical DB env var for the API runtime.
@@ -79,15 +81,12 @@ def env_bool(name: str, default: bool = False) -> bool:
     return default
 
 
-BILLING_ENABLED = env_bool("BILLING_ENABLED", False)
 SAAS_PORTAL_ENABLED = env_bool("SAAS_PORTAL_ENABLED", False)
 MULTITENANCY_ENABLED = env_bool("MULTITENANCY_ENABLED", False)
 if APP_RUNTIME != "saas":
-    BILLING_ENABLED = False
     SAAS_PORTAL_ENABLED = False
     MULTITENANCY_ENABLED = False
 
-SAAS_PRO_GRANTS_OPERATOR_EMAIL = os.environ.get("SAAS_PRO_GRANTS_OPERATOR_EMAIL", "").strip().lower()
 
 # If true, /api/health calls the Cloudflare API to verify the Account ID and count Access users.
 # Set CF_ACCESS_HEALTH_PROBE=1 while debugging a mismatch between the API and the Zero Trust UI.
@@ -107,6 +106,25 @@ INSECURE_COOKIES = env_bool("RIFFBASE_INSECURE_COOKIES", False)
 # and you don't want the login/setup page to appear for unauthenticated requests.
 NATIVE_AUTH_ENABLED = env_bool("RIFFBASE_NATIVE_AUTH_ENABLED", True)
 
+# External SSO / reverse-proxy auth: the header your proxy injects with the
+# authenticated user's email once *it* has verified them (Authelia, Authentik,
+# oauth2-proxy, Tailscale Serve + tailscale-auth, Cloudflare Access, ...).
+# riffbase trusts whatever value shows up in this header as-is — only put
+# riffbase behind a proxy that strips/overwrites it on the way in, never one
+# that lets a client set it directly, or anyone could impersonate any email.
+# Defaults to Cloudflare Access's header name (this app's original and only
+# integration) so existing deployments keep working with no config change.
+RIFFBASE_TRUSTED_AUTH_HEADER = (
+    os.environ.get("RIFFBASE_TRUSTED_AUTH_HEADER", "Cf-Access-Authenticated-User-Email").strip()
+)
+# Optional: same idea for the display name / stable user id, if your proxy sends them.
+RIFFBASE_TRUSTED_AUTH_NAME_HEADER = (
+    os.environ.get("RIFFBASE_TRUSTED_AUTH_NAME_HEADER", "Cf-Access-Authenticated-User-Name").strip()
+)
+RIFFBASE_TRUSTED_AUTH_ID_HEADER = (
+    os.environ.get("RIFFBASE_TRUSTED_AUTH_ID_HEADER", "Cf-Access-Authenticated-User-Id").strip()
+)
+
 # Instagram Graph / Business Login (Meta app credentials — server only).
 META_APP_ID = (
     os.environ.get("META_APP_ID", "").strip()
@@ -122,11 +140,60 @@ RIFFBASE_PUBLIC_URL = os.environ.get("RIFFBASE_PUBLIC_URL", "").strip().rstrip("
 # Used to seal Instagram tokens and OAuth state; should match Flask SECRET_KEY in production.
 RIFFBASE_SECRET_KEY = os.environ.get("RIFFBASE_SECRET_KEY", "").strip()
 
+# Resend (https://resend.com) — transactional email for password reset. Same service
+# riffbase-landing already uses for waitlist confirmations, separate API key/sender
+# per instance. Unset = forgot-password requests are accepted but no email goes out
+# (logged server-side); the endpoint still returns a generic success either way.
+RIFFBASE_RESEND_API_KEY = os.environ.get("RIFFBASE_RESEND_API_KEY", "").strip()
+RIFFBASE_RESEND_FROM = (
+    os.environ.get("RIFFBASE_RESEND_FROM", "").strip() or "Riffbase <hello@riffbase.org>"
+)
+
+# Beta feedback widget: reports go both to email (via Resend, above) and as a
+# Gitea issue. Unset RIFFBASE_FEEDBACK_GITEA_TOKEN = the Gitea-issue half is
+# skipped (logged), same "empty means off" pattern as everything else here —
+# only meaningful for instances provisioned through riffbase.org, but doesn't
+# hardcode that: any self-hosted instance can point this at its own repo.
+RIFFBASE_FEEDBACK_EMAIL = os.environ.get("RIFFBASE_FEEDBACK_EMAIL", "").strip()
+RIFFBASE_FEEDBACK_GITEA_URL = (
+    os.environ.get("RIFFBASE_FEEDBACK_GITEA_URL", "").strip().rstrip("/") or "https://gitea.andreaosma.com"
+)
+RIFFBASE_FEEDBACK_GITEA_REPO = os.environ.get("RIFFBASE_FEEDBACK_GITEA_REPO", "").strip() or "andrea/riffbase"
+RIFFBASE_FEEDBACK_GITEA_TOKEN = os.environ.get("RIFFBASE_FEEDBACK_GITEA_TOKEN", "").strip()
+MAX_FEEDBACK_IMAGE_BYTES = 5 * 1024 * 1024
+MAX_FEEDBACK_IMAGE_DATA_URL_CHARS = int(MAX_FEEDBACK_IMAGE_BYTES * 1.4)
+MAX_FEEDBACK_IMAGES = 3
+
+# Cross-instance band lookup for the topbar band switcher — asks this URL
+# which OTHER bands the logged-in member's email has, so someone in several
+# bands (or a band + solo project) can jump between them. Only set for
+# instances provisioned through riffbase.org; unset (the default, including
+# every self-hosted instance) disables the feature entirely — no hardcoded
+# dependency on riffbase.org in the open-source app.
+RIFFBASE_WAITLIST_API_URL = os.environ.get("RIFFBASE_WAITLIST_API_URL", "").strip().rstrip("/")
+
+# Authenticates riffbase.org <-> tenant server-to-server calls. Derived from the
+# Resend key both sides already share: a new secret would need a riffbase-landing
+# job-spec change, which nomad-jobs-reconciler reverts hourly to each node's baked copy.
+RIFFBASE_INTERNAL_TOKEN = (
+    hmac.new(RIFFBASE_RESEND_API_KEY.encode(), b"riffbase-internal-token-v1", hashlib.sha256).hexdigest()
+    if RIFFBASE_WAITLIST_API_URL and RIFFBASE_RESEND_API_KEY
+    else ""
+)
+RIFFBASE_INTERNAL_TOKEN_HEADER = "X-Riffbase-Internal-Token"
+
+# Set only at first boot of a tenant created from riffbase.org's "create a
+# band" flow — the creator already has a central account there (see
+# modules/sso.py's verify_central_password), so this tenant seeds its own
+# first admin automatically instead of showing a manual /api/auth/setup
+# wizard. Unset on self-hosted instances, where setup stays manual.
+RIFFBASE_INITIAL_ADMIN_EMAIL = os.environ.get("RIFFBASE_INITIAL_ADMIN_EMAIL", "").strip().lower()
+
 # SaaS fleet: unique band identifier for grants / provisioning.
 RIFFBASE_BAND_KEY = os.environ.get("RIFFBASE_BAND_KEY", "").strip().lower()
 # Override seat cap on band instances (set by fleet provisioner).
 SAAS_SEAT_LIMIT = os.environ.get("SAAS_SEAT_LIMIT", "").strip()
-# Control-plane instance: org panel, billing, fleet API (separate from per-band instances).
+# Control-plane instance: org panel, fleet API (separate from per-band instances).
 SAAS_CONTROL_PLANE = env_bool("SAAS_CONTROL_PLANE", False)
 if APP_RUNTIME != "saas":
     SAAS_CONTROL_PLANE = False
@@ -135,12 +202,6 @@ SAAS_API_REQUIRE_AUTH = env_bool("SAAS_API_REQUIRE_AUTH", APP_RUNTIME == "saas")
 # Bearer token for fleet provisioning API.
 FLEET_PROVISION_TOKEN = os.environ.get("FLEET_PROVISION_TOKEN", "").strip()
 SAAS_SUPPORT_EMAIL = os.environ.get("SAAS_SUPPORT_EMAIL", "").strip()
-
-# Stripe (control plane only).
-STRIPE_SECRET_KEY = os.environ.get("STRIPE_SECRET_KEY", "").strip()
-STRIPE_WEBHOOK_SECRET = os.environ.get("STRIPE_WEBHOOK_SECRET", "").strip()
-STRIPE_PRICE_MONTHLY = os.environ.get("STRIPE_PRICE_MONTHLY", "").strip()
-STRIPE_PRICE_ANNUAL = os.environ.get("STRIPE_PRICE_ANNUAL", "").strip()
 
 # Google Drive OAuth (optional per instance).
 GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "").strip()

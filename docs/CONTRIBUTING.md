@@ -10,7 +10,7 @@ Thanks for helping improve this project.
 ## Checklist
 
 - `npm run build` passes for the Vite frontend.
-- Python API: run tests if present (`cd backend && python -m unittest discover -s tests -p "test_*.py" -v`).
+- Python API: `cd backend && pytest -q`
 - If you change Docker assets: from `deploy/`, `docker compose config` and `docker compose build` should succeed (see [DOCKER.md](DOCKER.md)).
 - Match existing code style and naming in the files you touch.
 

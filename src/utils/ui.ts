@@ -2,6 +2,7 @@
  * Shared UI primitives: confirm dialogs, save spinners, list keyboard shortcuts.
  */
 
+import { trapFocus } from "./focus-trap";
 import { t } from "../i18n";
 
 type ConfirmOptions = {
@@ -102,7 +103,9 @@ export function confirmAction(opts: ConfirmOptions): Promise<boolean> {
       </div>
     `;
 
+    let release = () => {};
     const close = (answer: boolean) => {
+      release();
       overlay.remove();
       resolve(answer);
     };
@@ -112,14 +115,9 @@ export function confirmAction(opts: ConfirmOptions): Promise<boolean> {
     });
     overlay.querySelector(".confirm-cancel")?.addEventListener("click", () => close(false));
     overlay.querySelector(".confirm-ok")?.addEventListener("click", () => close(true));
-    document.addEventListener("keydown", function onKey(ev: KeyboardEvent) {
-      if (ev.key === "Escape") {
-        document.removeEventListener("keydown", onKey);
-        close(false);
-      }
-    }, { once: true });
 
     document.body.appendChild(overlay);
+    release = trapFocus(overlay, { onEscape: () => close(false) });
     (overlay.querySelector(".confirm-ok") as HTMLButtonElement | null)?.focus();
   });
 }
@@ -132,7 +130,7 @@ export function promptTextAction(opts: PromptTextOptions): Promise<string | null
       <div class="confirm-dialog" role="dialog" aria-modal="true" aria-label="${opts.title || t("uiInputTitle")}">
         ${opts.title ? `<h3>${opts.title}</h3>` : ""}
         ${opts.message ? `<p>${opts.message}</p>` : ""}
-        <input id="confirm-text-input" type="text" style="width:100%; margin-top:0.4rem;" placeholder="${opts.placeholder || ""}" value="${opts.defaultValue || ""}" />
+        <input id="confirm-text-input" type="text" style="width:100%; margin-top:0.4rem;" aria-label="${opts.message || opts.title || t("uiInputTitle")}" placeholder="${opts.placeholder || ""}" value="${opts.defaultValue || ""}" />
         <div class="confirm-actions">
           <button type="button" class="btn btn-ghost confirm-cancel">${opts.cancelText || t("commonCancel")}</button>
           <button type="button" class="btn btn-primary confirm-ok">${opts.confirmText || t("commonAccept")}</button>
@@ -140,7 +138,9 @@ export function promptTextAction(opts: PromptTextOptions): Promise<string | null
       </div>
     `;
     const input = overlay.querySelector("#confirm-text-input") as HTMLInputElement | null;
+    let release = () => {};
     const close = (value: string | null) => {
+      release();
       overlay.remove();
       resolve(value);
     };
@@ -153,6 +153,7 @@ export function promptTextAction(opts: PromptTextOptions): Promise<string | null
       if (ev.key === "Enter") close((input?.value || "").trim() || null);
     });
     document.body.appendChild(overlay);
+    release = trapFocus(overlay, { onEscape: () => close(null) });
     input?.focus();
     input?.select();
   });
@@ -169,7 +170,7 @@ export function promptSelectAction(opts: PromptSelectOptions): Promise<string | 
       <div class="confirm-dialog" role="dialog" aria-modal="true" aria-label="${opts.title || t("uiSelectTitle")}">
         ${opts.title ? `<h3>${opts.title}</h3>` : ""}
         ${opts.message ? `<p>${opts.message}</p>` : ""}
-        <select id="confirm-select-input" style="width:100%; margin-top:0.4rem;">${options}</select>
+        <select id="confirm-select-input" style="width:100%; margin-top:0.4rem;" aria-label="${opts.message || opts.title || t("uiSelectTitle")}">${options}</select>
         <div class="confirm-actions">
           <button type="button" class="btn btn-ghost confirm-cancel">${opts.cancelText || t("commonCancel")}</button>
           <button type="button" class="btn btn-primary confirm-ok">${opts.confirmText || t("commonAccept")}</button>
@@ -178,7 +179,9 @@ export function promptSelectAction(opts: PromptSelectOptions): Promise<string | 
     `;
     const select = overlay.querySelector("#confirm-select-input") as HTMLSelectElement | null;
     if (select && opts.defaultValue) select.value = opts.defaultValue;
+    let release = () => {};
     const close = (value: string | null) => {
+      release();
       overlay.remove();
       resolve(value);
     };
@@ -191,6 +194,7 @@ export function promptSelectAction(opts: PromptSelectOptions): Promise<string | 
       if (ev.key === "Enter") close(select?.value || null);
     });
     document.body.appendChild(overlay);
+    release = trapFocus(overlay, { onEscape: () => close(null) });
     select?.focus();
   });
 }
@@ -204,8 +208,8 @@ export function promptTrackAction(opts: PromptTrackOptions): Promise<{ instrumen
       <div class="confirm-dialog" role="dialog" aria-modal="true" aria-label="${opts.title || t("uiTrackTitle")}">
         ${opts.title ? `<h3>${opts.title}</h3>` : ""}
         ${opts.message ? `<p>${opts.message}</p>` : ""}
-        <select id="track-instrument-input" style="width:100%; margin-top:0.4rem;">${options}</select>
-        <input id="track-label-input" type="text" style="width:100%; margin-top:0.5rem;" placeholder="${opts.labelPlaceholder || ""}" value="${opts.defaultLabel || ""}" />
+        <select id="track-instrument-input" style="width:100%; margin-top:0.4rem;" aria-label="${t("uiTrackTitle")}">${options}</select>
+        <input id="track-label-input" type="text" style="width:100%; margin-top:0.5rem;" aria-label="${opts.labelPlaceholder || opts.title || t("uiTrackTitle")}" placeholder="${opts.labelPlaceholder || ""}" value="${opts.defaultLabel || ""}" />
         <div class="confirm-actions">
           <button type="button" class="btn btn-ghost confirm-cancel">${opts.cancelText || t("commonCancel")}</button>
           <button type="button" class="btn btn-primary confirm-ok">${opts.confirmText || t("commonAccept")}</button>
@@ -215,7 +219,9 @@ export function promptTrackAction(opts: PromptTrackOptions): Promise<{ instrumen
     const instrumentEl = overlay.querySelector("#track-instrument-input") as HTMLSelectElement | null;
     const labelEl = overlay.querySelector("#track-label-input") as HTMLInputElement | null;
     if (instrumentEl && opts.defaultInstrument) instrumentEl.value = opts.defaultInstrument;
+    let release = () => {};
     const close = (value: { instrument: string; label: string } | null) => {
+      release();
       overlay.remove();
       resolve(value);
     };
@@ -237,6 +243,7 @@ export function promptTrackAction(opts: PromptTrackOptions): Promise<{ instrumen
       }
     });
     document.body.appendChild(overlay);
+    release = trapFocus(overlay, { onEscape: () => close(null) });
     labelEl?.focus();
     labelEl?.select();
   });

@@ -1,16 +1,43 @@
 /* Riffbase defaults — overridden by Ajustes (theme_preset / theme_custom) at runtime. */
 :root {
-  --bg: #0a0f1a;
-  --surface: rgba(15, 23, 42, 0.88);
-  --border: rgba(148, 163, 184, 0.28);
+  /* Deeper, slightly warmer navy-black than a flat #0a0f1a — surfaces need real
+     headroom above this to read as "glass panels floating above the page"
+     instead of "slightly different shade of the same black". */
+  --bg: #070a12;
+  --bg-glow: radial-gradient(120% 90% at 15% -10%, rgba(56, 71, 122, 0.35), transparent 55%),
+    radial-gradient(100% 80% at 100% 0%, rgba(157, 23, 77, 0.18), transparent 60%);
+  --surface: rgba(32, 39, 61, 0.6);
+  --surface-blur: blur(20px) saturate(150%);
+  --border: rgba(148, 163, 184, 0.16);
+  --border-strong: rgba(203, 213, 225, 0.28);
   --text: #f1f5f9;
-  --muted: rgba(203, 213, 225, 0.85);
+  --muted: rgba(203, 213, 225, 0.75);
   --accent: #e11d48;
   --accent-dim: #be123c;
   --accent-rgb: 225, 29, 72;
   --accent-soft: rgba(225, 29, 72, 0.12);
   --focus-ring: rgba(225, 29, 72, 0.35);
   --wave: #4c0519;
+  --panel-shadow: 0 12px 32px -12px rgba(0, 0, 0, 0.55);
+
+  /* Button hierarchy (see app-chrome-shell.css "Buttons"): primary = accent fill,
+     secondary = neutral surface + border, quiet = text only, selected = accent tint. */
+  --btn-bg: rgba(255, 255, 255, 0.06);
+  --btn-bg-hover: rgba(255, 255, 255, 0.12);
+  --btn-border: rgba(148, 163, 184, 0.3);
+  --btn-border-hover: rgba(203, 213, 225, 0.5);
+  --btn-text: var(--text);
+  --btn-selected-bg: rgba(var(--accent-rgb), 0.2);
+  --btn-selected-border: var(--accent);
+  --danger: #f87171;
+  --success: #4ade80;
+  /* Spacing scale */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
 
   /* Tab studio — aligned with Riffbase surface/accent tokens */
   --tab-tg-toolbar-bg: var(--surface);

@@ -101,7 +101,7 @@ async function sleep(ms: number, signal: AbortSignal): Promise<void> {
 
 async function fetchJob(jobId: string, signal: AbortSignal): Promise<JobPoll> {
   const res = await fetch(`${API_TRANSCRIPTION_JOBS}/${encodeURIComponent(jobId)}`, {
-    credentials: "same-origin",
+    credentials: "include",
     signal,
   });
   if (res.status === 404) throw new Error(t("toolsTxJobLost"));

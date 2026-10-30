@@ -4,6 +4,7 @@
 
 import { t } from "../i18n";
 import { escapeHtml } from "../utils/sanitize";
+import { icon } from "../utils/icons";
 
 export type MaintenanceKind = "unavailable" | "not-found";
 
@@ -26,7 +27,7 @@ export function renderMaintenancePage(
   const status = options?.status;
   const detail = String(options?.detail || "").trim();
 
-  const icon = isUnavailable ? "🛠️" : "🧭";
+  const glyph = icon(isUnavailable ? "tools" : "compass", { size: 40 });
   const title = isUnavailable ? t("maintenanceUnavailableTitle") : t("maintenanceNotFoundTitle");
   const body = isUnavailable ? t("maintenanceUnavailableBody") : t("maintenanceNotFoundBody");
   const hint = isUnavailable ? t("maintenanceUnavailableHint") : t("maintenanceNotFoundHint");
@@ -38,7 +39,7 @@ export function renderMaintenancePage(
   container.innerHTML = `
     <div class="maintenance-page" role="main">
       <div class="maintenance-card panel">
-        <div class="maintenance-card__icon" aria-hidden="true">${icon}</div>
+        <div class="maintenance-card__icon" aria-hidden="true">${glyph}</div>
         <p class="maintenance-card__eyebrow">${escapeHtml(t("maintenanceEyebrow"))}</p>
         <h1 class="maintenance-card__title">${escapeHtml(title)}</h1>
         <p class="maintenance-card__body">${escapeHtml(body)}</p>

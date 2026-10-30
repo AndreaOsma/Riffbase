@@ -12,11 +12,11 @@ import type { AlbumRow } from "../types/api";
 import { renderAlbumCoverThumb } from "../utils/album-cover";
 
 export function mountAlbumsListView(cont: HTMLElement, remountApp: () => void): void {
-  void fetchJson<AlbumRow[]>(API_ALBUMS, { credentials: "same-origin" }).then((albums) => {
+  void fetchJson<AlbumRow[]>(API_ALBUMS, { credentials: "include" }).then((albums) => {
   cont.innerHTML = `
-    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem;">
+    <div class="page-header">
       <h1>${t("menuAlbums")}</h1>
-      <button class="btn btn-primary" id="btn-new-album">${t("albumNewTitle")}</button>
+      <button class="btn btn-primary" id="btn-new-album" type="button">${t("albumNewTitle")}</button>
     </div>
     <div class="list-toolbar">
       <input id="albums-search" type="search" placeholder="${t("albumsSearchPh")}" />
@@ -61,7 +61,7 @@ export function mountAlbumsListView(cont: HTMLElement, remountApp: () => void): 
       <h2>${t("albumsNewTitle")}</h2>
       <div class="stack" style="gap:0.5rem;">
         <input id="album-title-inline" type="text" placeholder="${t("albumsTitlePh")}" />
-        <p id="album-form-error" style="display:none; margin:0; font-size:0.78rem; color:#ff9f9f;">${t("requiredTitle")}</p>
+        <p id="album-form-error" role="alert" style="display:none; margin:0; font-size:0.78rem; color:var(--danger);">${t("requiredTitle")}</p>
       </div>
       <div style="display:flex; justify-content:flex-end; gap:0.5rem; margin-top:0.75rem;">
         <button class="btn btn-ghost" id="album-cancel-inline">${t("sessionsCancel")}</button>
@@ -87,7 +87,7 @@ export function mountAlbumsListView(cont: HTMLElement, remountApp: () => void): 
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ title }),
-          credentials: "same-origin"
+          credentials: "include"
         });
         showToast(t("toastAlbumCreated"), "success", 1200);
         if (created?.id) {
@@ -101,6 +101,6 @@ export function mountAlbumsListView(cont: HTMLElement, remountApp: () => void): 
     });
   });
   }).catch(() => {
-    cont.innerHTML = `<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:2rem;"><h1>${t("menuAlbums")}</h1></div><p class="panel">${t("albumsLoadError")}</p>`;
+    cont.innerHTML = `<div class="page-header"><h1>${t("menuAlbums")}</h1></div><p class="panel" role="alert">${t("albumsLoadError")}</p>`;
   });
 }

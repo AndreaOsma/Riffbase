@@ -1,4 +1,9 @@
-flask==3.1.0
+flask==3.1.3
 gunicorn==23.0.0
 flask-limiter==3.8.0
-stripe==11.4.1
+# Only active when RIFFBASE_NATIVE_MODE=1 (embedded iOS/Android builds — the WKWebView
+# origin differs from the local backend's, so the session cookie needs real cross-origin
+# CORS to survive; Docker/desktop never set this var and never import flask_cors).
+flask-cors==6.0.0
+
+pytest==9.1.1

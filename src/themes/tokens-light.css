@@ -11,6 +11,17 @@ body[data-theme="light"] {
   --accent-soft: rgba(190, 18, 60, 0.08);
   --focus-ring: rgba(190, 18, 60, 0.22);
   --wave: #fecdd3;
+  --border-strong: rgba(15, 23, 42, 0.28);
+
+  --btn-bg: #ffffff;
+  --btn-bg-hover: #f1f5f9;
+  --btn-border: rgba(15, 23, 42, 0.18);
+  --btn-border-hover: rgba(15, 23, 42, 0.32);
+  --btn-text: var(--text);
+  --btn-selected-bg: rgba(var(--accent-rgb), 0.1);
+  --btn-selected-border: var(--accent);
+  --danger: #b91c1c;
+  --success: #15803d;
 
   --tab-tg-toolbar-bg: var(--surface);
   --tab-tg-toolbar-border: var(--border);

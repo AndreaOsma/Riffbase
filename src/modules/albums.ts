@@ -10,11 +10,12 @@ import { renderAlbumCoverThumb } from "../utils/album-cover";
 import { confirmAction } from "../utils/ui";
 import type { AlbumRow, AlbumSongRef, ShowToast } from "../types/api";
 import type { SongRow } from "./songs/types";
+import { icon } from "../utils/icons";
 
 export const renderAlbumDetail = (container: HTMLElement, aid_param: string, showToast: ShowToast) => {
   const fetchAlbum = async () => {
-    const album = await fetchJson<AlbumRow>(`${API_ALBUMS}/${aid_param}`, { credentials: "same-origin" });
-    const allSongs = await fetchJson<SongRow[]>(API_SONGS, { credentials: "same-origin" });
+    const album = await fetchJson<AlbumRow>(`${API_ALBUMS}/${aid_param}`, { credentials: "include" });
+    const allSongs = await fetchJson<SongRow[]>(API_SONGS, { credentials: "include" });
 
     container.innerHTML = `
       <div class="detail-topbar">
@@ -61,7 +62,7 @@ export const renderAlbumDetail = (container: HTMLElement, aid_param: string, sho
             <div class="stack" style="gap:0.4rem;">
               <label style="font-size:0.8rem; color:var(--muted);">${t("albumChangeCover")}</label>
               <input type="file" id="input-album-cover" accept="image/*" />
-              <button class="btn btn-ghost" id="btn-remove-album-cover" style="color:#ff8080;">${t("albumRemoveCoverBtn")}</button>
+              <button class="btn btn-danger" id="btn-remove-album-cover" type="button">${t("albumRemoveCoverBtn")}</button>
             </div>
             
             <button class="btn btn-primary" id="btn-save-album-meta" style="width:100%;">${t("albumSaveChanges")}</button>
@@ -99,7 +100,7 @@ export const renderAlbumDetail = (container: HTMLElement, aid_param: string, sho
         <div style="display:flex; gap:0.5rem;">
           <button class="btn btn-ghost btn-compact move-up" data-id="${s.id}">↑</button>
           <button class="btn btn-ghost btn-compact move-down" data-id="${s.id}">↓</button>
-          <button class="btn btn-ghost btn-compact del-album-song" data-id="${s.id}" style="color:red;">✕</button>
+          <button class="btn btn-ghost btn-compact del-album-song" data-id="${s.id}" style="color:var(--error, #f44336);" aria-label="${t("genericDelete")}">${icon("close", { size: 16 })}</button>
         </div>
       </div>
     `).join("");
@@ -109,7 +110,7 @@ export const renderAlbumDetail = (container: HTMLElement, aid_param: string, sho
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ song_order: newSongs.map(s => s.id) }),
-        credentials: "same-origin"
+        credentials: "include"
       });
       fetchAlbum();
     };
@@ -146,7 +147,7 @@ export const renderAlbumDetail = (container: HTMLElement, aid_param: string, sho
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ remove_song: (b as any).dataset.id }),
-        credentials: "same-origin"
+        credentials: "include"
       });
       fetchAlbum();
     }));
@@ -157,7 +158,7 @@ export const renderAlbumDetail = (container: HTMLElement, aid_param: string, sho
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ add_song: sid }),
-        credentials: "same-origin"
+        credentials: "include"
       });
       fetchAlbum();
     });
@@ -175,7 +176,7 @@ export const renderAlbumDetail = (container: HTMLElement, aid_param: string, sho
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(data),
-          credentials: "same-origin"
+          credentials: "include"
         });
         fetchAlbum();
         showToast(t("toastAlbumChangesSaved"), "success");
@@ -210,7 +211,7 @@ export const renderAlbumDetail = (container: HTMLElement, aid_param: string, sho
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ cover_url: null }),
-          credentials: "same-origin",
+          credentials: "include",
         });
         showToast(t("coverRemoved"), "success", 1800);
         fetchAlbum();

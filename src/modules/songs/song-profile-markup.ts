@@ -1,4 +1,5 @@
 import { t } from "../../i18n";
+import { icon } from "../../utils/icons";
 
 /** Static HTML for the song detail shell (href query uses sid_param). */
 export function buildSongProfileHtml(sid_param: string, hideScoresModule = false): string {
@@ -19,7 +20,7 @@ export function buildSongProfileHtml(sid_param: string, hideScoresModule = false
             </div>
             <div class="song-profile-header__meta">
               <button type="button" id="btn-song-offline" class="btn btn-ghost btn-compact song-profile-offline-btn" title="${t("songOfflineBtn")}">${t("songOfflineBtn")}</button>
-              <span id="song-offline-status" class="song-profile-offline-ok" hidden>${t("songOfflineSuccess")}</span>
+              <span id="song-offline-status" class="song-profile-offline-ok" hidden>${icon("checkCircle", { size: 14 })} ${t("songOfflineSuccess")}</span>
               <div class="song-profile-progress" title="${t("songProductionTitle")}">
                 <div class="song-profile-progress__track" aria-hidden="true">
                   <div id="song-production-progress" class="song-profile-progress__fill"></div>
@@ -27,18 +28,18 @@ export function buildSongProfileHtml(sid_param: string, hideScoresModule = false
                 <span id="song-production-label" class="song-profile-progress__label">0%</span>
               </div>
             </div>
-            <div id="song-production-checklist" class="song-profile-checklist">
-              <div id="song-check-lyrics">- ${t("songLyricsFinalized")}</div>
-              <div id="song-check-artwork">- ${t("songChecklistArt")}</div>
-              <div id="song-check-score">- ${t("songsEditScore")}</div>
-              <div id="song-check-master">- ${t("songRecordingTypeMaster")}</div>
-            </div>
+            <ul id="song-production-checklist" class="song-chips song-profile-checklist" aria-label="${t("songProductionTitle")}">
+              <li id="song-check-lyrics" class="song-chip">${icon("lyrics", { size: 14 })}<span>${t("songLyricsFinalized")}</span></li>
+              <li id="song-check-artwork" class="song-chip">${icon("music", { size: 14 })}<span>${t("songChecklistArt")}</span></li>
+              <li id="song-check-score" class="song-chip">${icon("score", { size: 14 })}<span>${t("songChecklistScoreTab")}</span></li>
+              <li id="song-check-master" class="song-chip">${icon("audio", { size: 14 })}<span>${t("songRecordingTypeMaster")}</span></li>
+            </ul>
           </div>
           <aside class="song-profile-header__actions" aria-label="${t("songsCardProfile")}">
-            ${hideScoresModule ? "" : `<a class="btn btn-primary btn-compact" href="/?song=${sid_param}">${t("songsEditScore")}</a>`}
-            <button type="button" class="btn btn-ghost btn-compact" id="btn-download-registration-package" title="${t("btnDownloadRegistrationPackageHint")}">${t("btnDownloadRegistrationPackage")}</button>
-            <button type="button" class="btn btn-ghost btn-compact" id="btn-archive-song-profile">${t("songArchiveBtn")}</button>
-            <button type="button" class="btn btn-ghost btn-compact song-profile-delete-btn" id="btn-delete-song-profile">${t("songsDeleteBtn")}</button>
+            ${hideScoresModule ? "" : `<a class="btn btn-primary btn-compact" href="/?song=${sid_param}">${icon("score", { size: 16 })} ${t("songsOpenScore")}</a>`}
+            <button type="button" class="btn btn-quiet btn-compact" id="btn-download-registration-package" title="${t("btnDownloadRegistrationPackageHint")}">${t("btnDownloadRegistrationPackage")}</button>
+            <button type="button" class="btn btn-quiet btn-compact" id="btn-archive-song-profile">${t("songArchiveBtn")}</button>
+            <button type="button" class="btn btn-danger btn-compact song-profile-delete-btn" id="btn-delete-song-profile">${t("songsDeleteBtn")}</button>
           </aside>
         </div>
       </div>
@@ -138,12 +139,12 @@ export function buildSongProfileHtml(sid_param: string, hideScoresModule = false
               <div class="panel-head-actions">
                 <span id="save-status" class="save-status"></span>
                 <button type="button" class="btn btn-ghost btn-compact" data-collapse-target="song-section-lyrics">${t("songsHide")}</button>
-                <button type="button" id="btn-add-section" class="btn btn-primary btn-compact">+ ${t("songSectionLabel")}</button>
+                <button type="button" id="btn-add-section" class="btn btn-ghost btn-compact">${icon("plus", { size: 16 })} ${t("songSectionLabel")}</button>
               </div>
             </div>
             <div id="song-section-lyrics" class="stack song-section-gap-md">
               <div id="lyrics-sections" class="stack song-section-gap-sm"></div>
-              <button type="button" id="btn-open-teleprompter" class="btn btn-primary">${t("scoreTeleprompter")}</button>
+              <button type="button" id="btn-open-teleprompter" class="btn btn-ghost">${icon("play", { size: 16 })} ${t("scoreTeleprompter")}</button>
             </div>
           </div>
 
@@ -154,18 +155,18 @@ export function buildSongProfileHtml(sid_param: string, hideScoresModule = false
             </div>
             <div id="song-section-recordings">
               <div class="song-rec-toolbar">
-                <button type="button" id="btn-mic-record" class="btn btn-ghost btn-compact song-mic-btn">${t("songMicRecord")}</button>
+                <button type="button" id="btn-mic-record" class="btn btn-ghost btn-compact song-mic-btn">${icon("mic", { size: 16 })} <span class="song-mic-btn__label">${t("songMicRecord")}</span></button>
                 <div id="mic-record-status" class="song-mic-status" hidden>
                   <span class="song-mic-dot" aria-hidden="true"></span> ${t("songMicRecording")}
                 </div>
-                <button type="button" id="btn-toggle-mixer" class="btn btn-ghost btn-compact song-mixer-toggle">🎛️ ${t("mixerTitle")}</button>
+                <button type="button" id="btn-toggle-mixer" class="btn btn-ghost btn-compact song-mixer-toggle">${icon("settings", { size: 16 })} ${t("mixerTitle")}</button>
               </div>
 
               <div id="song-mixer-area" class="panel song-mixer-panel" hidden>
                 <div class="panel-head-row">
-                  <h3 class="panel-head-title panel-head-title--sm">🎛️ ${t("mixerTitle")}</h3>
+                  <h3 class="panel-head-title panel-head-title--sm">${t("mixerTitle")}</h3>
                   <div class="panel-head-actions">
-                    <button type="button" id="btn-mixer-play-all" class="btn btn-primary btn-compact">${t("mixerPlayAll")}</button>
+                    <button type="button" id="btn-mixer-play-all" class="btn btn-primary btn-compact">${icon("play", { size: 16 })} ${t("mixerPlayAll")}</button>
                     <button type="button" id="btn-mixer-pause-all" class="btn btn-ghost btn-compact">${t("mixerPauseAll")}</button>
                     <button type="button" id="btn-mixer-mute-all" class="btn btn-ghost btn-compact">${t("mixerMuteAll")}</button>
                   </div>
@@ -177,32 +178,44 @@ export function buildSongProfileHtml(sid_param: string, hideScoresModule = false
                 <h3 class="panel-head-title panel-head-title--sm">${t("songProductionNotes")}</h3>
                 <div id="song-comments-list" class="stack song-section-gap-xs"></div>
                 <div class="song-comment-form">
-                  <input id="input-song-comment" type="text" placeholder="${t("songProductionNotePlaceholder")}" />
-                  <button type="button" id="btn-add-song-comment" class="btn btn-primary btn-compact">${t("songProductionAddNote")}</button>
+                  <input id="input-song-comment" type="text" placeholder="${t("songProductionNotePlaceholder")}" aria-label="${t("songProductionNotes")}" />
+                  <button type="button" id="btn-add-song-comment" class="btn btn-ghost btn-compact">${t("songProductionAddNote")}</button>
                 </div>
               </div>
 
               <div id="recordings-list" class="stack song-section-gap-xs song-recordings-list"></div>
-              <div class="stack song-section-gap-sm song-upload-recording">
-                <input type="text" id="input-recording-label" placeholder="${t("songMicSavePlaceholder")}..." />
-                <select id="input-recording-type">
-                  <option value="take">${t("songRecordingTypeTake")}</option>
-                  <option value="rehearsal">${t("songRecordingTypeRehearsal")}</option>
-                  <option value="reference">${t("songRecordingTypeReference")}</option>
-                  <option value="master">${t("songRecordingTypeMaster")}</option>
-                  <option value="backing">${t("songRecordingTypeBacking")}</option>
-                  <option value="stem">${t("songRecordingTypeStem")}</option>
-                </select>
-                <input type="file" id="input-recording-file" accept="audio/*" />
-                <button type="button" class="btn btn-primary" id="btn-upload-recording">${t("btnUploadAudio")}</button>
-                <hr class="song-divider" />
-                <input type="url" id="input-recording-youtube-url" placeholder="https://www.youtube.com/watch?v=..." />
-                <button type="button" class="btn btn-ghost" id="btn-link-recording-youtube">${t("songLinkYoutubeBtn")}</button>
-                <hr class="song-divider" />
-                <input type="text" id="input-recording-drive-url" placeholder="${t("songDriveLinkPh")}" />
-                <button type="button" class="btn btn-ghost" id="btn-connect-drive">${t("songDriveConnectBtn")}</button>
-                <button type="button" class="btn btn-ghost" id="btn-link-recording-drive">${t("songDriveLinkBtn")}</button>
-              </div>
+              <details class="song-add-recording">
+                <summary class="btn btn-ghost btn-compact">${icon("plus", { size: 16 })} ${t("songAddRecording")}</summary>
+                <div class="song-add-recording__body">
+                  <fieldset class="song-upload-recording">
+                    <legend>${t("songAddFromFile")}</legend>
+                    <input type="text" id="input-recording-label" placeholder="${t("songMicSavePlaceholder")}..." aria-label="${t("songRecordingNameLabel")}" />
+                    <select id="input-recording-type" aria-label="${t("songRecordingTypeLabel")}">
+                      <option value="take">${t("songRecordingTypeTake")}</option>
+                      <option value="rehearsal">${t("songRecordingTypeRehearsal")}</option>
+                      <option value="reference">${t("songRecordingTypeReference")}</option>
+                      <option value="master">${t("songRecordingTypeMaster")}</option>
+                      <option value="backing">${t("songRecordingTypeBacking")}</option>
+                      <option value="stem">${t("songRecordingTypeStem")}</option>
+                    </select>
+                    <input type="file" id="input-recording-file" accept="audio/*" aria-label="${t("songRecordingFileLabel")}" />
+                    <button type="button" class="btn btn-primary" id="btn-upload-recording">${icon("upload", { size: 16 })} ${t("btnUploadAudio")}</button>
+                  </fieldset>
+                  <fieldset>
+                    <legend>YouTube</legend>
+                    <input type="url" id="input-recording-youtube-url" placeholder="https://www.youtube.com/watch?v=..." aria-label="${t("songYoutubeUrlLabel")}" />
+                    <button type="button" class="btn btn-ghost" id="btn-link-recording-youtube">${t("songLinkYoutubeBtn")}</button>
+                  </fieldset>
+                  <fieldset>
+                    <legend>Google Drive</legend>
+                    <input type="text" id="input-recording-drive-url" placeholder="${t("songDriveLinkPh")}" aria-label="${t("songDriveLinkPh")}" />
+                    <div class="song-add-recording__row">
+                      <button type="button" class="btn btn-ghost" id="btn-connect-drive">${t("songDriveConnectBtn")}</button>
+                      <button type="button" class="btn btn-ghost" id="btn-link-recording-drive">${t("songDriveLinkBtn")}</button>
+                    </div>
+                  </fieldset>
+                </div>
+              </details>
             </div>
           </div>
 

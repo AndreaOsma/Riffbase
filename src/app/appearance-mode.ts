@@ -2,16 +2,18 @@
  * Day / night / auto appearance for studio (body[data-theme]).
  */
 
+import { API_MEMBER_ME } from "../config";
 import { t } from "../i18n";
+import { icon } from "../utils/icons";
 
 export type AppearanceMode = "day" | "night" | "auto";
 
-/** Markup for ☀️ / 🌙 / 🌘 toggle (bind with bindAppearanceToggle). */
+/** Markup for the day / night / auto toggle (sun, moon, sun-moon icons) (bind with bindAppearanceToggle). */
 export function appearanceToggleMarkup(className = "appearance-toggle"): string {
   return `<div class="${className}" role="group" aria-label="${t("shellAppearanceLabel")}">
-    <button type="button" class="appearance-toggle__btn" data-appearance="day" aria-pressed="false" title="${t("shellAppearanceDay")}">☀️</button>
-    <button type="button" class="appearance-toggle__btn" data-appearance="night" aria-pressed="false" title="${t("shellAppearanceNight")}">🌙</button>
-    <button type="button" class="appearance-toggle__btn" data-appearance="auto" aria-pressed="false" title="${t("shellAppearanceAuto")}">🌘</button>
+    <button type="button" class="appearance-toggle__btn" data-appearance="day" aria-pressed="false" title="${t("shellAppearanceDay")}" aria-label="${t("shellAppearanceDay")}">${icon("sun")}</button>
+    <button type="button" class="appearance-toggle__btn" data-appearance="night" aria-pressed="false" title="${t("shellAppearanceNight")}" aria-label="${t("shellAppearanceNight")}">${icon("moon")}</button>
+    <button type="button" class="appearance-toggle__btn" data-appearance="auto" aria-pressed="false" title="${t("shellAppearanceAuto")}" aria-label="${t("shellAppearanceAuto")}">${icon("sunMoon")}</button>
   </div>`;
 }
 
@@ -20,7 +22,7 @@ const STORAGE_KEY = "studio-appearance";
 function storedMode(): AppearanceMode {
   const raw = (localStorage.getItem(STORAGE_KEY) || "").trim().toLowerCase();
   if (raw === "day" || raw === "night" || raw === "auto") return raw;
-  return "night";
+  return "auto";
 }
 
 function systemPrefersLight(): boolean {
@@ -42,6 +44,7 @@ export function applyAppearanceTheme(theme: "light" | "dark"): void {
   document.body.dataset.theme = theme;
   document.documentElement.dataset.appearanceMode = storedMode();
   document.documentElement.dataset.appearanceResolved = theme;
+  document.documentElement.style.colorScheme = theme;
   syncAppearanceToggleUi();
   void import("./mobile-chrome").then(({ syncThemeColorMeta }) => syncThemeColorMeta());
 }
@@ -55,6 +58,39 @@ export function setAppearanceMode(mode: AppearanceMode): void {
   localStorage.setItem(STORAGE_KEY, mode);
   reapplyStoredAppearance();
   window.dispatchEvent(new CustomEvent("studio-appearance-changed", { detail: { mode } }));
+  // Best-effort: the toggle only ever renders once a session exists, so this
+  // is safe to fire unconditionally. Local storage already has the mode —
+  // a failed request here doesn't affect this device, only cross-device sync.
+  void fetch(API_MEMBER_ME, {
+    method: "PATCH",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ theme_preference: mode }),
+  }).catch(() => { /* best-effort */ });
+}
+
+/**
+ * Pulls the member's saved appearance mode from the server and adopts it
+ * locally if different — reconciles across devices/browsers. Call once,
+ * after boot/auth, never blocking first paint (which stays localStorage-only
+ * to avoid a flash of the wrong theme).
+ */
+export async function syncAppearanceFromServer(): Promise<void> {
+  try {
+    const res = await fetch(API_MEMBER_ME, { credentials: "include" });
+    if (!res.ok) return;
+    const data = (await res.json().catch(() => ({}))) as { theme_preference?: string | null };
+    const serverMode = data.theme_preference;
+    if (
+      (serverMode === "day" || serverMode === "night" || serverMode === "auto") &&
+      serverMode !== storedMode()
+    ) {
+      localStorage.setItem(STORAGE_KEY, serverMode);
+      reapplyStoredAppearance();
+    }
+  } catch {
+    /* best-effort */
+  }
 }
 
 /**

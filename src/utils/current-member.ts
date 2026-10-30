@@ -8,6 +8,7 @@ export type CurrentMemberRow = {
   alt_email?: string;
   alt_emails?: string[];
   active?: number;
+  role?: string | null;
 };
 
 async function resolveCurrentEmail(): Promise<string> {
@@ -23,7 +24,7 @@ async function resolveCurrentEmail(): Promise<string> {
     }
   }
   try {
-    const res = await fetch(`${API_BASE}/auth/me`, { credentials: "same-origin" });
+    const res = await fetch(`${API_BASE}/auth/me`, { credentials: "include" });
     if (res.ok) {
       const data = (await res.json().catch(() => ({}))) as { email?: string };
       return String(data.email || "").toLowerCase();
@@ -49,7 +50,7 @@ function memberMatchesEmail(member: CurrentMemberRow, email: string): boolean {
 export async function fetchCurrentMember(): Promise<CurrentMemberRow | null> {
   const currentEmail = await resolveCurrentEmail();
   if (!currentEmail) return null;
-  const members = await fetchJson<CurrentMemberRow[]>("/api/members", { credentials: "same-origin" }).catch(
+  const members = await fetchJson<CurrentMemberRow[]>("/api/members", { credentials: "include" }).catch(
     () => [],
   );
   return (members || []).find((m) => memberMatchesEmail(m, currentEmail)) ?? null;

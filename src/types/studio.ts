@@ -18,6 +18,8 @@ export type StudioSessionState = {
 export type ThemePreset = "dark" | "light" | "midnight" | "sunset" | "forest" | "custom";
 export type ThemeCustom = Partial<Record<"bg" | "surface" | "border" | "text" | "muted" | "accent" | "accent_dim" | "wave", string>>;
 
+export type ActType = "band" | "solo";
+
 export type BrandingSettings = {
   band_name?: string;
   brand_title?: string;
@@ -27,6 +29,7 @@ export type BrandingSettings = {
   favicon_emoji?: string;
   favicon_image_url?: string;
   instagram_embed_url?: string;
+  act_type?: ActType;
 };
 
 export type BrandingVersionRow = {
@@ -36,30 +39,12 @@ export type BrandingVersionRow = {
   created_at: string;
 };
 
-export type ProGrantRow = {
-  id: number;
-  band_key: string;
-  band_name?: string;
-  contact_email?: string;
-  seats: number;
-  starts_at?: string;
-  ends_at?: string;
-  active: number;
-  note?: string;
-  is_active_now?: boolean;
-};
-
 export type AdvancedSettings = {
   licensing: {
     rights_owner_default?: string;
     contact_email_default?: string;
     pro_default?: string;
     notes_default?: string;
-  };
-  saas_gifts?: {
-    default_seats?: number;
-    default_duration_days?: number;
-    auto_expire?: boolean;
   };
   regional: {
     timezone?: string;
@@ -131,6 +116,14 @@ export type RehearsalPrefs = {
   scoreOverlayVisible: boolean;
   /** Show per-measure lyrics strip in the unified notation sheet. */
   lyricsOverlayVisible: boolean;
+  /** Score player: show advanced controls (detailed) or only transport (minimal). */
+  playerDetailed: boolean;
+  playerView: "tab" | "score" | "both";
+  /** null = auto (single line on narrow screens, page otherwise). */
+  playerLayout: "page" | "horizontal" | null;
+  playerMetronome: boolean;
+  playerCountIn: boolean;
+  playerScale: number;
 };
 
 export type ArrangementRow = {
@@ -155,4 +148,6 @@ export type ArrangementTrackRow = {
   score_revision?: number;
   tab_revision?: number;
   tab_instrument?: string;
+  /** Revision of the track's Guitar Pro 7 score document (null/absent = none yet). */
+  doc_revision?: number | null;
 };

@@ -20,10 +20,12 @@ import {
 import type { TabData } from "../osmd/TabEditorCanvas";
 import { isTabCanvasJson, type TabEditorCanvas } from "../osmd/TabEditorCanvas";
 import { AlphaTabRenderer } from "../osmd/AlphaTabRenderer";
+import { mountScorePlayerBar } from "./score-player-bar";
+import { getActiveTrack } from "../osmd/tab-data";
+import { readRehearsalPrefs } from "../utils/rehearsal-prefs";
 import { buildTabDataFromAlphaTabScore } from "../osmd/tab-gp-import";
 import { downloadExchangeTabFile, downloadMusicXmlFile } from "../osmd/tab-score-export";
-import { onCanvasPlaybackBeat, resetCanvasSpeedTrainer, stopTabSpeedTrainer } from "./tab-practice-tools";
-import { escapeHtml } from "../utils/sanitize";
+import { canvasPlaybackSpeed, onCanvasPlaybackBeat, resetCanvasSpeedTrainer, stopTabSpeedTrainer } from "./tab-practice-tools";
 import { writeRehearsalPrefs } from "../utils/rehearsal-prefs";
 import { RS } from "./rehearsal-state";
 
@@ -58,7 +60,7 @@ export function resolveTabForConversion(
     const tabData = tryParseTabData(tabEditor.value) ?? tryParseTabData(raw);
     if (tabData) {
       return {
-        instrument: canvasInstrumentToTabInstrument(tabData.instrument),
+        instrument: canvasInstrumentToTabInstrument(getActiveTrack(tabData).instrument),
         tabData,
       };
     }
@@ -191,10 +193,10 @@ export async function playCanvasTabViaAlphaTab(): Promise<boolean> {
     RS.atCanvasRenderer = new AlphaTabRenderer(atCanvasCont);
   }
   const renderer = RS.atCanvasRenderer;
-  resetCanvasSpeedTrainer();
+  resetCanvasSpeedTrainer(RS.rehearsalBpm);
   renderer.onPlaybackBeat = (m, b) => {
     editor.setPlaybackPosition(m, b);
-    onCanvasPlaybackBeat(b);
+    onCanvasPlaybackBeat(m);
   };
   renderer.onPlaybackStopped = () => {
     editor.clearPlaybackPosition();
@@ -209,7 +211,8 @@ export async function playCanvasTabViaAlphaTab(): Promise<boolean> {
     const applyLoop = () => renderer.trySetPlaybackRange(loopRange.start, loopRange.end);
     if (!applyLoop()) renderer.whenMidiReady(applyLoop);
   }
-  renderer.setPlaybackSpeed(RS.audioSpeed || 1);
+  renderer.setPlaybackSpeed(canvasPlaybackSpeed());
+  renderer.setCountIn(RS.songCountInBeats > 0 || readRehearsalPrefs().playerCountIn);
   renderer.play();
   return true;
 }
@@ -372,29 +375,31 @@ export function switchToGpTabView(): void {
 }
 
 export function refreshAlphaTabControls(): void {
-  const trackList = document.getElementById("at-track-list");
-  const panel = document.getElementById("at-controls-panel");
-  if (!trackList || !RS.atRenderer) return;
-  const tracks = RS.atRenderer.getTracks();
-  if (panel) panel.hidden = tracks.length === 0;
-  trackList.innerHTML = tracks
-    .map((tr, i) => {
-      const label = escapeHtml(tr.name || tr.shortName || `Track ${tr.index + 1}`);
-      const sep =
-        i < tracks.length - 1
-          ? '<div style="width:1px;height:16px;background:var(--border);margin:0 0.2rem;flex-shrink:0;"></div>'
-          : "";
-      return `<span style="font-size:0.7rem;color:var(--muted);max-width:90px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${label}">${label}</span><button class="btn btn-ghost btn-compact at-mute-btn" data-track-idx="${tr.index}" style="font-size:0.6rem;padding:0.1rem 0.35rem;" title="Mute">M</button><button class="btn btn-ghost btn-compact at-solo-btn" data-track-idx="${tr.index}" style="font-size:0.6rem;padding:0.1rem 0.35rem;" title="Solo">S</button>${sep}`;
-    })
-    .join("");
+  RS.atPlayerBar?.refreshTracks();
+}
+
+/** Renderer + player bar for the exchange-file view; rebuilt if the view was remounted. */
+function ensureGpRenderer(): AlphaTabRenderer {
+  const el = document.getElementById("at-container")!;
+  if (RS.atRenderer && RS.atRenderer.hostElement !== el) {
+    RS.atPlayerBar?.destroy();
+    RS.atPlayerBar = null;
+    RS.atRenderer.destroy();
+    RS.atRenderer = null;
+  }
+  if (!RS.atRenderer) RS.atRenderer = new AlphaTabRenderer(el);
+  const barHost = document.getElementById("at-player-bar");
+  if (barHost && !RS.atPlayerBar) {
+    RS.atPlayerBar = mountScorePlayerBar(barHost, RS.atRenderer, { filename: () => RS.teleprompterTitle });
+  }
+  return RS.atRenderer;
 }
 
 export async function loadGpScore(bytes: Uint8Array): Promise<void> {
   activateGpTabView();
-  const el = document.getElementById("at-container")!;
-  if (!RS.atRenderer) RS.atRenderer = new AlphaTabRenderer(el);
-  RS.atRenderer.onScoreLoaded = () => refreshAlphaTabControls();
-  await RS.atRenderer.loadGp(bytes);
+  const renderer = ensureGpRenderer();
+  renderer.onScoreLoaded = () => refreshAlphaTabControls();
+  await renderer.loadGp(bytes);
   RS.gpFileBytes = bytes;
   refreshAlphaTabControls();
 }
@@ -419,8 +424,6 @@ export async function importExchangeBytesToCanvasTab(bytes: Uint8Array): Promise
   return true;
 }
 
-/** @deprecated Use importExchangeBytesToCanvasTab */
-export const importGpBytesToCanvasTab = importExchangeBytesToCanvasTab;
 
 /** Export canvas tab as exchange binary (compatible with common tab editors). */
 export async function exportCanvasTabAsExchange(filename = "riffbase-tab"): Promise<boolean> {
@@ -438,6 +441,28 @@ export async function exportCanvasTabAsExchange(filename = "riffbase-tab"): Prom
   return true;
 }
 
+/** Render the canvas tab offline with the soundfont and download it as WAV. */
+export async function exportCanvasTabAsWav(filename = "riffbase-tab"): Promise<boolean> {
+  const editor = RS.tabCanvasEditor as TabEditorCanvas | null;
+  if (!editor) return false;
+  const tex = editor.getAlphaTex(RS.rehearsalBpm);
+  if (!tex.trim()) return false;
+  const host = document.getElementById("at-canvas-container");
+  if (!host) return false;
+  if (!RS.atCanvasRenderer) RS.atCanvasRenderer = new AlphaTabRenderer(host);
+  await RS.atCanvasRenderer.loadAlphaTex(tex);
+  await new Promise<void>((resolve) => RS.atCanvasRenderer!.whenMidiReady(resolve));
+  const blob = await RS.atCanvasRenderer.exportWav().catch(() => null);
+  if (!blob) return false;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${filename}.wav`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return true;
+}
+
 /** Export canvas tab as MusicXML. */
 export function exportCanvasTabAsMusicXml(filename = "riffbase-tab"): boolean {
   if (!syncTabEditorToMusicXml() && !RS.currentScoreXml.trim()) return false;
@@ -447,5 +472,3 @@ export function exportCanvasTabAsMusicXml(filename = "riffbase-tab"): boolean {
   return true;
 }
 
-/** @deprecated Use exportCanvasTabAsExchange */
-export const exportCanvasTabAsGp = exportCanvasTabAsExchange;

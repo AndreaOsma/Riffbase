@@ -58,7 +58,7 @@
   display: none;
   margin: 0 0 0.8rem;
   font-size: 0.78rem;
-  color: #ff9f9f;
+  color: var(--danger);
 }
 
 .calendar-form-templates {

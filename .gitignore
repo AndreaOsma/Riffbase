@@ -1,6 +1,9 @@
 # --- Dependencies & build output ---
 node_modules/
 dist/
+# alphaTab fonts/soundfonts copied by @coderline/alphatab-vite at build time
+public/alphatab/font/
+public/alphatab/soundfont/
 .vite/
 coverage/
 *.log
@@ -43,16 +46,11 @@ docker-compose.override.saas.yml
 **/docker-compose.saas*.yml
 deploy/overrides/
 
-# Typical local-only folders for keys, billing, and SaaS experiments
+# Typical local-only folders for keys and SaaS experiments
 secrets.saas/
 .saas-secrets/
 saas-local/
 .riffbase-local/
-
-# Billing / portal (local integration artifacts)
-.stripe/
-stripe-cli*.log
-**/stripe-webhook*.json
 
 # --- Tools / IDE ---
 .idea/
@@ -63,6 +61,14 @@ stripe-cli*.log
 
 # --- Native / Capacitor (generate locally) ---
 ios/
+android/
+
+# --- Desktop packaging (generate locally) ---
+backend/dist/
+backend/build/
+backend/desktop/static/
+backend/desktop/VERSION
+packaging/out/
 
 # --- Personal / local notes ---
 To-Do.md

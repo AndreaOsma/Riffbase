@@ -39,6 +39,7 @@ export type RecordingRow = {
   is_preferred?: number;
   is_master?: number;
   recording_type?: string;
+  section?: string | null;
   created_at?: string;
 };
 

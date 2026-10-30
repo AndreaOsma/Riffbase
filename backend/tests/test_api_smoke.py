@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -16,9 +17,21 @@ class StudioApiSmokeTests(unittest.TestCase):
         os.environ["RIFFBASE_DB_PATH"] = str(Path(self.tmp.name) / "riffbase.db")
         if str(BACKEND_DIR) not in sys.path:
             sys.path.insert(0, str(BACKEND_DIR))
-        sys.modules.pop("app", None)
+        # Reimport the modules that cache DB_PATH/env at import time, so this
+        # class binds to its own temp DB regardless of what other test classes
+        # imported before it.
+        for name in ("app", "modules.constants", "modules.db", "repositories.sqlite", "modules.auth", "modules.hooks", "routes.registry", "routes.auth"):
+            sys.modules.pop(name, None)
         self.mod = importlib.import_module("app")
         self.client = self.mod.app.test_client()
+        # /api now requires an authenticated member (native auth enforcement),
+        # so create the first admin — this logs the test client in and the
+        # session cookie persists across requests on this client.
+        setup = self.client.post(
+            "/api/auth/setup",
+            json={"email": "smoke-admin@example.com", "name": "Smoke Admin", "password": "password1"},
+        )
+        assert setup.status_code == 201, f"setup failed: {setup.status_code} {setup.get_data(as_text=True)}"
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
@@ -134,6 +147,8 @@ class NativeAuthCookieTests(unittest.TestCase):
         for name in (
             "app",
             "modules.constants",
+            "modules.db",
+            "repositories.sqlite",
             "modules.auth",
             "modules.hooks",
             "routes.registry",
@@ -172,6 +187,52 @@ class NativeAuthCookieTests(unittest.TestCase):
         self.assertEqual(me2.status_code, 200)
 
 
+class NativeAuthEnforcementTests(unittest.TestCase):
+    """/api requires a session; a spoofed trusted header is ignored when the
+    header is disabled (as it is on the public multi-tenant instances)."""
+
+    _MODULES = ("app", "modules.constants", "modules.db", "repositories.sqlite", "modules.auth", "modules.hooks", "routes.registry", "routes.auth")
+
+    def _fresh_app(self):
+        for name in self._MODULES:
+            sys.modules.pop(name, None)
+        return importlib.import_module("app")
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        os.environ["RIFFBASE_DB_PATH"] = str(Path(self.tmp.name) / "riffbase.db")
+        os.environ["RIFFBASE_TRUSTED_AUTH_HEADER"] = ""  # public multi-tenant config
+
+    def tearDown(self) -> None:
+        os.environ.pop("RIFFBASE_TRUSTED_AUTH_HEADER", None)
+        self.tmp.cleanup()
+
+    def test_anonymous_api_is_rejected(self) -> None:
+        client = self._fresh_app().app.test_client()
+        self.assertEqual(client.get("/api/health").status_code, 200)  # public allowlist
+        self.assertEqual(client.get("/api/members").status_code, 401)
+        self.assertEqual(client.post("/api/songs", json={"title": "x"}).status_code, 401)
+
+    def test_spoofed_trusted_header_is_ignored(self) -> None:
+        client = self._fresh_app().app.test_client()
+        headers = {"Cf-Access-Authenticated-User-Email": "attacker@evil.com"}
+        self.assertEqual(client.get("/api/members", headers=headers).status_code, 401)
+        self.assertEqual(client.post("/api/songs", json={"title": "x"}, headers=headers).status_code, 401)
+
+    def test_sso_link_rejects_foreign_target(self) -> None:
+        client = self._fresh_app().app.test_client()
+        client.post(
+            "/api/auth/setup",
+            json={"email": "a@example.com", "name": "A", "password": "password1"},
+        )
+        evil = client.post("/api/auth/sso-link", json={"url": "https://evil.tld/?riffbase.org"})
+        self.assertEqual(evil.status_code, 400)
+        # Valid riffbase.org host: request_sso_token is unreachable in tests, so
+        # the route falls back to returning the plain target URL (200).
+        ok = client.post("/api/auth/sso-link", json={"url": "https://x.riffbase.org/"})
+        self.assertEqual(ok.status_code, 200)
+
+
 class SpaStaticServingTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -208,6 +269,44 @@ class SpaStaticServingTests(unittest.TestCase):
         health = self.client.get("/api/health")
         self.assertEqual(health.status_code, 200)
         self.assertTrue(health.get_json()["ok"])
+
+
+class InternalIsMemberAuthTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        os.environ["RIFFBASE_DB_PATH"] = str(Path(self.tmp.name) / "riffbase.db")
+        if str(BACKEND_DIR) not in sys.path:
+            sys.path.insert(0, str(BACKEND_DIR))
+        for name in ("app", "modules.constants", "modules.db", "repositories.sqlite", "modules.auth", "modules.hooks", "routes.registry", "routes.auth"):
+            sys.modules.pop(name, None)
+        self.mod = importlib.import_module("app")
+        self.client = self.mod.app.test_client()
+        self.auth_routes = importlib.import_module("routes.auth")
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def _ask(self, headers: dict[str, str] | None = None):
+        return self.client.post(
+            "/api/internal/is-member",
+            json={"email": "someone@example.com"},
+            headers=headers or {},
+        )
+
+    def test_hidden_on_instances_without_internal_token(self) -> None:
+        with mock.patch.object(self.auth_routes, "RIFFBASE_INTERNAL_TOKEN", ""):
+            self.assertEqual(self._ask({"X-Riffbase-Internal-Token": ""}).status_code, 404)
+
+    def test_rejects_missing_or_wrong_token(self) -> None:
+        with mock.patch.object(self.auth_routes, "RIFFBASE_INTERNAL_TOKEN", "s3cret"):
+            self.assertEqual(self._ask().status_code, 401)
+            self.assertEqual(self._ask({"X-Riffbase-Internal-Token": "nope"}).status_code, 401)
+
+    def test_answers_with_correct_token(self) -> None:
+        with mock.patch.object(self.auth_routes, "RIFFBASE_INTERNAL_TOKEN", "s3cret"):
+            res = self._ask({"X-Riffbase-Internal-Token": "s3cret"})
+            self.assertEqual(res.status_code, 200)
+            self.assertEqual(res.get_json(), {"is_member": False})
 
 
 if __name__ == "__main__":

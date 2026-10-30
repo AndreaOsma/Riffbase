@@ -93,7 +93,7 @@ export function registerScoreRehearsalAuxListeners(opts: { bp: HTMLButtonElement
   const scoreKeydown = (ev: KeyboardEvent) => {
     const target = ev.target as HTMLElement | null;
     if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) return;
-    if (target?.closest("#tab-canvas-view, .notation-measures-board, .tab-measure-hitlayer, #tab-canvas-editor")) return;
+    if (target?.closest("#tab-canvas-view, #score-doc-view, .notation-measures-board, .tab-measure-hitlayer, #tab-canvas-editor")) return;
     if (ev.key === "[") { ev.preventDefault(); updateMeasureDisplay(RS.osmdAdapter?.previousMeasure() ?? null); }
     if (ev.key === "]") { ev.preventDefault(); updateMeasureDisplay(RS.osmdAdapter?.nextMeasure() ?? null); }
     if (ev.key === "+" || ev.key === "=") { ev.preventDefault(); RS.scoreZoom += 0.1; void applyScoreZoom(); }

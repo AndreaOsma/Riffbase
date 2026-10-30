@@ -31,7 +31,7 @@ export async function flushLyricsTimeline(force = false): Promise<void> {
     await fetchOk(`${API_SONGS}/${sid}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      credentials: "same-origin",
+      credentials: "include",
       body: JSON.stringify({ lyrics: payload }),
     });
     RS.currentSongLyricsRaw = payload;

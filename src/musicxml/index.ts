@@ -31,8 +31,5 @@ export {
   canvasInstrumentToTabInstrument,
 } from "./tab-canvas";
 
-export {
-  parseScoreAudioEvents,
-  ScorePlaybackController,
-} from "./playback";
+export { parseScoreAudioEvents } from "./playback";
 export type { ScoreAudioEvent } from "./playback";

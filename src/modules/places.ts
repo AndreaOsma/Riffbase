@@ -4,6 +4,7 @@ import { fetchJson, fetchOk } from "../utils/http";
 import { escapeHtml } from "../utils/sanitize";
 import { getMapsLink, getPlaceMapsQuery } from "../utils/maps-link";
 import { confirmAction } from "../utils/ui";
+import { icon } from "../utils/icons";
 
 export type Place = {
   id: number;
@@ -62,7 +63,7 @@ export function getEventLocationMapsLink(location: string, places: Place[]): str
 }
 
 export async function fetchPlaces(): Promise<Place[]> {
-  return fetchJson<Place[]>(API_PLACES, { credentials: "same-origin" });
+  return fetchJson<Place[]>(API_PLACES, { credentials: "include" });
 }
 
 export function placeSelectOptionsHtml(places: Place[]): string {
@@ -223,7 +224,7 @@ export const renderPlaces = async (container: HTMLElement) => {
                 : ""
             }
           </div>
-          <button type="button" class="btn btn-ghost btn-compact btn-place-edit" data-id="${item.id}" title="${escapeHtml(t("eventEdit"))}" aria-label="${escapeHtml(t("eventEdit"))}" style="opacity:0.45; flex-shrink:0;">✎</button>
+          <button type="button" class="btn btn-ghost btn-compact btn-place-edit" data-id="${item.id}" title="${escapeHtml(t("eventEdit"))}" aria-label="${escapeHtml(t("eventEdit"))}" style="opacity:0.45; flex-shrink:0;">${icon("edit", { size: 16 })}</button>
         </div>
         <div style="display:flex; gap:0.4rem; margin-top:0.7rem;">
           <button type="button" class="btn btn-ghost btn-compact btn-place-delete" data-id="${item.id}">${t("placesDeleteBtn")}</button>
@@ -259,7 +260,7 @@ export const renderPlaces = async (container: HTMLElement) => {
         try {
           await fetchOk(`${API_PLACES}/${id}`, {
             method: "PATCH",
-            credentials: "same-origin",
+            credentials: "include",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ name, address, notes }),
           });
@@ -281,7 +282,7 @@ export const renderPlaces = async (container: HTMLElement) => {
         });
         if (!ok) return;
         const id = Number((btn as HTMLElement).dataset.id);
-        await fetchOk(`${API_PLACES}/${id}`, { method: "DELETE", credentials: "same-origin" });
+        await fetchOk(`${API_PLACES}/${id}`, { method: "DELETE", credentials: "include" });
         if (editingId === id) editingId = null;
         items = items.filter((i) => i.id !== id);
         renderList();
@@ -303,7 +304,7 @@ export const renderPlaces = async (container: HTMLElement) => {
     try {
       await fetchOk(API_PLACES, {
         method: "POST",
-        credentials: "same-origin",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name, address, notes }),
       });

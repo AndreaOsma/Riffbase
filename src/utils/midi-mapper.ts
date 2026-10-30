@@ -4,6 +4,7 @@
 
 import { t } from "../i18n";
 import { showToast } from "./toast";
+import { icon } from "./icons";
 
 type MidiAction = "playPause" | "nextSong" | "prevSong" | "scrollUp" | "scrollDown";
 
@@ -120,9 +121,9 @@ export function renderMidiSettings(container: HTMLElement) {
               <div style="display:flex; justify-content:space-between; align-items:center; padding:0.5rem; background:rgba(255,255,255,0.03); border-radius:6px;">
                 <span style="font-size:0.85rem;">${a.label}</span>
                 <div style="display:flex; gap:0.5rem; align-items:center;">
-                  ${mappedCode !== undefined ? `<span class="badge" style="background:var(--success);">${t("midiMappedChannel", { code: mappedCode })}</span>` : `<span class="badge" style="opacity:0.3;">${t("midiUnmapped")}</span>`}
+                  ${mappedCode !== undefined ? `<span class="badge badge-success">${t("midiMappedChannel", { code: mappedCode })}</span>` : `<span class="badge" style="color:var(--muted);">${t("midiUnmapped")}</span>`}
                   <button class="btn btn-ghost btn-compact btn-midi-learn" data-action="${a.id}">${t("midiLearn")}</button>
-                  ${mappedCode !== undefined ? `<button class="btn btn-ghost btn-compact btn-midi-clear" data-action="${a.id}">✕</button>` : ""}
+                  ${mappedCode !== undefined ? `<button class="btn btn-ghost btn-compact btn-midi-clear" data-action="${a.id}" aria-label="${t("genericDelete")}">${icon("close", { size: 14 })}</button>` : ""}
                 </div>
               </div>
             `;

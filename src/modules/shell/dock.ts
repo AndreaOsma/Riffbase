@@ -1,4 +1,5 @@
 import { t } from "../../i18n";
+import { icon } from "../../utils/icons";
 
 export function renderPersistentDock(wrapper: HTMLElement): void {
   if (document.getElementById("persistent-player-dock")) return;
@@ -14,9 +15,9 @@ export function renderPersistentDock(wrapper: HTMLElement): void {
           <div style="display:flex; align-items:center; gap:0.2rem; background:rgba(255,255,255,0.05); padding:0.2rem 0.4rem; border-radius:8px; margin:0 0.5rem;">
              <button id="dock-loop-a" class="btn btn-ghost btn-compact" title="${t("dockLoopSetA")}" style="font-size:0.75rem; min-width:28px;">A</button>
              <button id="dock-loop-b" class="btn btn-ghost btn-compact" title="${t("dockLoopSetB")}" style="font-size:0.75rem; min-width:28px;">B</button>
-             <button id="dock-loop-clear" class="btn btn-ghost btn-compact" title="${t("dockLoopClear")}" style="font-size:0.7rem; opacity:0.5;">✕</button>
+             <button id="dock-loop-clear" class="btn btn-ghost btn-compact" title="${t("dockLoopClear")}" aria-label="${t("dockLoopClear")}" style="font-size:0.7rem; opacity:0.5;">${icon("close", { size: 14 })}</button>
           </div>
-          <button id="dock-play" class="btn btn-primary" style="border-radius:50%; width:46px; height:44px; padding:0; display:flex; align-items:center; justify-content:center; font-size:1.1rem; box-shadow:0 0 20px rgba(var(--accent-rgb), 0.25);">▶</button>
+          <button id="dock-play" class="btn btn-primary" style="border-radius:50%; width:46px; height:44px; padding:0; display:flex; align-items:center; justify-content:center; font-size:1.1rem; box-shadow:0 0 20px rgba(var(--accent-rgb), 0.25);" aria-label="${t("playerPlay")}">${icon("play", { size: 20 })}</button>
           <button id="dock-seek-forward" class="btn btn-ghost btn-compact" title="${t("dockSeekForward")}">15s ⟳</button>
         </div>
         <div style="display:flex; align-items:center; gap:0.4rem; margin-left:auto;">
@@ -30,11 +31,11 @@ export function renderPersistentDock(wrapper: HTMLElement): void {
               <option value="1.5">1.5x</option>
             </select>
           </div>
-          <button id="dock-metronome-toggle" class="btn btn-ghost btn-compact" title="${t("dockMetronome")}" style="font-size:1rem; min-width:32px;">⌛</button>
+          <button id="dock-metronome-toggle" class="btn btn-ghost btn-compact" title="${t("dockMetronome")}" aria-label="${t("dockMetronome")}" style="font-size:1rem; min-width:32px;">${icon("metronome")}</button>
           <span id="dock-time" style="font-family:ui-monospace, monospace; font-size:0.82rem; color:var(--accent); min-width:40px; text-align:right;">0:00</span>
           <div style="width:1px; height:24px; background:rgba(255,255,255,0.1); margin:0 4px;"></div>
-          <button id="btn-dock-toggle-video" class="btn btn-ghost btn-compact" title="${t("dockToggleVideo")}" style="display:none; font-size:1rem;">📺</button>
-          <button id="btn-dock-close" class="btn btn-ghost btn-compact" style="opacity:0.5;" title="${t("dockClose")}">✕</button>
+          <button id="btn-dock-toggle-video" class="btn btn-ghost btn-compact" title="${t("dockToggleVideo")}" aria-label="${t("dockToggleVideo")}" style="display:none; font-size:1rem;">${icon("tv")}</button>
+          <button id="btn-dock-close" class="btn btn-ghost btn-compact" style="opacity:0.5;" title="${t("dockClose")}" aria-label="${t("dockClose")}">${icon("close")}</button>
         </div>
       </div>
     `;

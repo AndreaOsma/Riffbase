@@ -7,8 +7,10 @@ import { API_MEMBERS } from "../config";
 import { t } from "../i18n";
 import { fetchJson, fetchOk } from "../utils/http";
 import { formatMemberInstrumentsList } from "../utils/instrument-label";
+import { avatarInnerMarkup, bindAvatarFallbacks } from "../utils/member-avatar";
 import { escapeHtml } from "../utils/sanitize";
 import { confirmAction, promptTextAction } from "../utils/ui";
+import { icon } from "../utils/icons";
 
 const API_MILESTONES = "/api/milestones";
 
@@ -63,16 +65,9 @@ type MemberRow = {
   role?: string | null;
   instruments?: string[];
   instrument?: string | null;
+  avatar_url?: string | null;
   active?: number;
 };
-
-function memberInitials(m: MemberRow): string {
-  const name = (m.name || m.email || "?").trim();
-  const parts = name.split(/\s+/);
-  return parts.length >= 2
-    ? (parts[0][0] + parts[parts.length - 1][0]).toUpperCase()
-    : name.slice(0, 2).toUpperCase();
-}
 
 function memberRoleClass(m: MemberRow): string {
   const role = (m.role || "member").toLowerCase();
@@ -86,7 +81,7 @@ function memberInstruments(m: MemberRow): string {
 export const renderLore = async (container: HTMLElement) => {
   container.innerHTML = `
     <div class="page-header">
-      <h1>📖 ${t("menuLore")}</h1>
+      <h1>${icon("lore", { size: 26 })} ${t("menuLore")}</h1>
       <button id="btn-add-milestone" class="btn btn-primary">+ ${t("loreNewMilestone")}</button>
     </div>
     <p class="page-subtitle">${t("loreSubtitle")}</p>
@@ -94,7 +89,7 @@ export const renderLore = async (container: HTMLElement) => {
     <div class="responsive-grid-2">
       <div class="stack" style="gap:2rem;">
         <section class="panel" style="border-left:4px solid var(--accent);">
-          <h2 style="margin-top:0;">⏳ ${t("loreTimelineTitle")}</h2>
+          <h2 style="margin-top:0;">${icon("hourglass", { size: 20 })} ${t("loreTimelineTitle")}</h2>
           <div id="lore-timeline" class="stack" style="gap:1.5rem; position:relative; padding-left:1rem; border-left:1px solid rgba(255,255,255,0.05); margin-left:0.5rem;">
             <div class="empty-state">${t("dashLoading")}</div>
           </div>
@@ -103,7 +98,7 @@ export const renderLore = async (container: HTMLElement) => {
 
       <div class="stack" style="gap:2rem;">
         <section class="panel">
-          <h2 style="margin-top:0;">👤 ${t("loreMembersTitle")}</h2>
+          <h2 style="margin-top:0;">${icon("user", { size: 20 })} ${t("loreMembersTitle")}</h2>
           <div id="lore-members-grid" class="responsive-grid-3">
             <div class="empty-state">${t("dashLoading")}</div>
           </div>
@@ -136,8 +131,8 @@ export const renderLore = async (container: HTMLElement) => {
         const actions = auto
           ? `<span class="badge" style="font-size:0.62rem; margin:0;">${escapeHtml(t("loreTimelineAutoBadge"))}</span>`
           : `<div style="display:flex; gap:0.25rem;">
-            <button class="btn btn-ghost btn-compact edit-milestone" data-id="${m.id}" style="opacity:0.45;" title="${t("loreMilestoneEdit")}">✎</button>
-            <button class="btn btn-ghost btn-compact del-milestone" data-id="${m.id}" style="opacity:0.3;">✕</button>
+            <button class="btn btn-ghost btn-compact edit-milestone" data-id="${m.id}" style="opacity:0.45;" title="${t("loreMilestoneEdit")}" aria-label="${t("loreMilestoneEdit")}">${icon("edit", { size: 16 })}</button>
+            <button class="btn btn-ghost btn-compact del-milestone" data-id="${m.id}" style="opacity:0.3;" aria-label="${t("genericDelete")}">${icon("close", { size: 16 })}</button>
           </div>`;
         return `
       <div style="position:relative;" data-milestone-id="${m.id}" data-milestone-source="${auto ? "auto" : "manual"}">
@@ -165,7 +160,7 @@ export const renderLore = async (container: HTMLElement) => {
       try {
         await fetchOk(`${API_MILESTONES}/${id}`, {
           method: "DELETE",
-          credentials: "same-origin",
+          credentials: "include",
         });
         delBtn.closest("[data-milestone-id]")?.remove();
       } catch { /* ignore */ }
@@ -190,11 +185,11 @@ export const renderLore = async (container: HTMLElement) => {
       try {
         await fetchOk(`${API_MILESTONES}/${id}`, {
           method: "PATCH",
-          credentials: "same-origin",
+          credentials: "include",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ title, date: date || "", description: desc || "" }),
         });
-        const milestones = await fetchJson<MilestoneRow[]>(API_MILESTONES, { credentials: "same-origin" });
+        const milestones = await fetchJson<MilestoneRow[]>(API_MILESTONES, { credentials: "include" });
         renderTimeline(milestones);
       } catch { /* ignore */ }
     }
@@ -209,19 +204,19 @@ export const renderLore = async (container: HTMLElement) => {
     try {
       await fetchJson<MilestoneRow>(API_MILESTONES, {
         method: "POST",
-        credentials: "same-origin",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ title, date: date || "", description: desc || "" }),
       });
-      const milestones = await fetchJson<MilestoneRow[]>(API_MILESTONES, { credentials: "same-origin" });
+      const milestones = await fetchJson<MilestoneRow[]>(API_MILESTONES, { credentials: "include" });
       renderTimeline(milestones);
     } catch { /* ignore */ }
   };
 
   try {
     const [members, milestones] = await Promise.all([
-      fetchJson<MemberRow[]>(API_MEMBERS, { credentials: "same-origin" }),
-      fetchJson<MilestoneRow[]>(API_MILESTONES, { credentials: "same-origin" }),
+      fetchJson<MemberRow[]>(API_MEMBERS, { credentials: "include" }),
+      fetchJson<MilestoneRow[]>(API_MILESTONES, { credentials: "include" }),
     ]);
 
     const membersGrid = document.getElementById("lore-members-grid")!;
@@ -232,12 +227,13 @@ export const renderLore = async (container: HTMLElement) => {
       membersGrid.innerHTML = active.map(m => `
         <a href="/?view=member&id=${m.id}&from=lore" class="panel lore-member-card" style="background:rgba(255,255,255,0.02); text-align:center; padding:1.2rem; text-decoration:none; color:inherit; display:block;">
           <div class="member-avatar member-avatar--${memberRoleClass(m)}" style="width:64px; height:64px; font-size:1.4rem; margin:0 auto 0.8rem;">
-            ${memberInitials(m)}
+            ${avatarInnerMarkup(m)}
           </div>
           <strong style="display:block; font-size:0.95rem;">${escapeHtml(m.name || m.email.split("@")[0] || m.email)}</strong>
           <span style="font-size:0.7rem; color:var(--muted);">${escapeHtml(memberInstruments(m))}</span>
         </a>
       `).join("");
+      bindAvatarFallbacks(membersGrid);
     }
 
     renderTimeline(milestones);

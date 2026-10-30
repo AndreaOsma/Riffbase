@@ -2,8 +2,10 @@
  * HTML string builders for the score rehearsal layout and controls.
  */
 
+import { scoreDocViewMarkup } from "./score-doc-view";
 import { t } from "../i18n";
 import { buildTunerControlsHtml, buildTunerDisplayHtml } from "../utils/tuner-ui";
+import { icon } from "../utils/icons";
 
 /** Static HTML shell for the score + TAB rehearsal view. */
 export function buildScoreRehearsalMarkup(): string {
@@ -99,48 +101,55 @@ export function buildScoreRehearsalMarkup(): string {
   <strong style="font-size:0.72rem; text-transform:uppercase; letter-spacing:0.5px; color:var(--muted);">${t("recBtn")}</strong>
 </div>
 
-<div id="notation-technical-header" class="panel" style="margin-top:1.5rem; border:none; border-bottom:2px solid var(--border); border-radius:0; padding-bottom:1rem; background:transparent;">
-  <div style="display:flex; justify-content:space-between; align-items:flex-end;">
-    <div>
-      <h1 id="notation-song-title" style="margin:0; font-size:2.2rem; letter-spacing:-1px; color:var(--text);"></h1>
-      <div id="notation-song-artist" style="font-size:1.2rem; color:var(--muted); font-weight:400; margin-top:0.2rem;"></div>
-      <button
-        id="btn-teleprompter"
-        type="button"
-        class="btn btn-primary btn-compact notation-rehearsal-mode-btn"
-        title="${t("scoreTeleprompter")}"
-        aria-label="${t("notationRehearsalModeBtn")}"
-      >${t("notationRehearsalModeBtn")}</button>
+<div id="notation-technical-header" class="panel notation-song-head">
+  <div class="notation-song-head__main">
+    <h1 id="notation-song-title" class="notation-song-head__title"></h1>
+    <div id="notation-song-artist" class="notation-song-head__artist"></div>
+  </div>
+  <div class="notation-technical-header-meta notation-song-head__meta">
+    <div class="notation-header-instrument">
+      <label for="tab-instrument" class="notation-header-instrument-label">${t("tabStudioLabelInstrument")}</label>
+      <select id="tab-instrument" class="tab-tg-select tab-tg-instrument-select notation-header-instrument-select" aria-label="${t("tabStudioLabelInstrument")}">
+        <option value="guitar">${t("scoreTabGuitar")}</option>
+        <option value="bass">${t("scoreTabBass")}</option>
+        <option value="drums">${t("scoreTabDrums")}</option>
+        <option value="keyboard">${t("songTrackInstrumentKeyboard")}</option>
+        <option value="harmonica">${t("scoreTabHarmonica")}</option>
+        <option value="vocal">${t("scoreVocalOption")}</option>
+      </select>
     </div>
-    <div class="notation-technical-header-meta">
-      <div class="notation-header-instrument">
-        <label for="tab-instrument" class="notation-header-instrument-label">${t("tabStudioLabelInstrument")}</label>
-        <select id="tab-instrument" class="tab-tg-select tab-tg-instrument-select notation-header-instrument-select" aria-label="${t("tabStudioLabelInstrument")}">
-          <option value="guitar">${t("scoreTabGuitar")}</option>
-          <option value="bass">${t("scoreTabBass")}</option>
-          <option value="drums">${t("scoreTabDrums")}</option>
-          <option value="keyboard">${t("songTrackInstrumentKeyboard")}</option>
-          <option value="harmonica">${t("scoreTabHarmonica")}</option>
-          <option value="vocal">${t("scoreVocalOption")}</option>
-        </select>
-      </div>
-      <div id="notation-song-key" style="font-weight:700; color:var(--accent); font-size:1.1rem;"></div>
-      <div id="notation-song-tempo-display" class="notation-header-tempo">
-        <label class="rehearsal-bpm-chip notation-header-bpm-chip" for="input-bpm-direct">
-          <span class="label-muted">${t("scoreTempoLabel")}</span>
-          <input id="input-bpm-direct" type="number" min="40" max="280" value="120" class="input-compact" />
-          <span class="label-muted">${t("scoreBpmUnit")}</span>
-        </label>
-      </div>
+    <div id="notation-song-key" class="notation-song-head__key"></div>
+    <div id="notation-song-tempo-display" class="notation-header-tempo">
+      <label class="rehearsal-bpm-chip notation-header-bpm-chip" for="input-bpm-direct">
+        <span class="label-muted">${t("scoreTempoLabel")}</span>
+        <input id="input-bpm-direct" type="number" min="40" max="280" value="120" class="input-compact" />
+        <span class="label-muted">${t("scoreBpmUnit")}</span>
+      </label>
     </div>
+    <button
+      id="btn-teleprompter"
+      type="button"
+      class="btn btn-ghost btn-compact notation-rehearsal-mode-btn"
+      title="${t("scoreTeleprompter")}"
+      aria-label="${t("notationRehearsalModeBtn")}"
+    >${t("notationRehearsalModeBtn")}</button>
   </div>
 </div>
 
 <section id="tab-view-panel" class="panel tab-view-panel">
+  <div class="score-empty" role="status">
+    <p class="score-empty-title">${t("scoreEmptyTitle")}</p>
+    <p class="score-empty-hint">${t("scoreEmptyHint")}</p>
+    <a class="btn btn-primary" href="/?view=songs" data-spa-link>${t("scoreEmptyCta")}</a>
+  </div>
+  ${scoreDocViewMarkup()}
+  <div id="score-doc-legacy-note" class="score-doc-legacy-note" hidden>
+    <button type="button" class="btn btn-ghost btn-compact" id="btn-score-doc-try-new">${t("docTryNew")}</button>
+  </div>
   <div id="tab-canvas-view" class="tab-studio tab-tg-shell tab-studio--canvas">
     <header class="tab-tg-main-toolbar" aria-label="Transporte">
       <button id="btn-tab-canvas-play" class="tab-tg-tool tab-tg-tool--play tab-tg-tool--labeled" type="button" title="${t("tabStudioListen")}" aria-label="${t("tabStudioListen")}" aria-pressed="false">
-        <span class="tab-tg-tool-icon" aria-hidden="true">▶</span>
+        <span class="tab-tg-tool-icon" aria-hidden="true">${icon("play")}</span>
         <span class="tab-tg-tool-text">${t("tabStudioListen")}</span>
       </button>
       <span class="tab-tg-toolbar-sep" aria-hidden="true"></span>
@@ -149,16 +158,16 @@ export function buildScoreRehearsalMarkup(): string {
       <button id="btn-tab-canvas-zoom-in" class="tab-tg-tool" type="button" title="${t("tabStudioZoomIn")}" aria-label="${t("tabStudioZoomIn")}">+</button>
       <span class="tab-tg-toolbar-sep" aria-hidden="true"></span>
       <button type="button" class="tab-tg-tool tab-tg-tool--labeled" id="btn-tab-toggle-score" aria-pressed="false" title="${t("tabStudioShowScore")}" aria-label="${t("tabStudioShowScore")}">
-        <span class="tab-tg-tool-icon" aria-hidden="true">🎼</span>
+        <span class="tab-tg-tool-icon" aria-hidden="true">${icon("score")}</span>
         <span class="tab-tg-tool-text">${t("menuScores")}</span>
       </button>
       <button type="button" class="tab-tg-tool tab-tg-tool--labeled" id="btn-tab-toggle-lyrics" aria-pressed="false" title="${t("tabStudioShowLyrics")}" aria-label="${t("tabStudioShowLyrics")}">
-        <span class="tab-tg-tool-icon" aria-hidden="true">🎤</span>
+        <span class="tab-tg-tool-icon" aria-hidden="true">${icon("mic")}</span>
         <span class="tab-tg-tool-text">${t("menuLyrics")}</span>
       </button>
       <span class="tab-tg-toolbar-sep" aria-hidden="true"></span>
       <details class="tab-advanced-settings tab-tg-toolbar-audio">
-        <summary class="tab-tg-tool tab-tg-tool--icon" title="${t("scoreTabAudioSettings")}" aria-label="${t("scoreTabAudioSettings")}">⚙️</summary>
+        <summary class="tab-tg-tool tab-tg-tool--icon" title="${t("scoreTabAudioSettings")}" aria-label="${t("scoreTabAudioSettings")}">${icon("settings")}</summary>
         <div class="tab-tg-audio-settings-panel stack">
           <div class="tab-tg-audio-settings-grid">
             <div class="stack" style="gap:0.3rem;">
@@ -284,7 +293,7 @@ export function buildScoreRehearsalMarkup(): string {
               <button id="btn-tab-gp-upload" class="tab-tg-tool tab-tg-tool--labeled" type="button" title="${t("songGpUpload")}" aria-label="${t("songGpUpload")}">
                 <span class="tab-tg-tool-text tab-tg-tool-text--short">GP</span>
               </button>
-              <button id="btn-tab-gp-delete" class="tab-tg-tool" type="button" title="${t("songGpDelete")}" aria-label="${t("songGpDelete")}" hidden>✕</button>
+              <button id="btn-tab-gp-delete" class="tab-tg-tool" type="button" title="${t("songGpDelete")}" aria-label="${t("songGpDelete")}" hidden>${icon("close")}</button>
             </div>
             <input type="file" id="input-tab-gp-file" accept=".gp,.gp3,.gp4,.gp5,.gpx,.gp7" hidden />
             <span class="tab-tg-edit-more-sep"></span>
@@ -298,10 +307,10 @@ export function buildScoreRehearsalMarkup(): string {
             <button id="btn-tab-export-musicxml" class="tab-tg-tool tab-tg-tool--labeled" type="button" title="${t("tabStudioExportMusicXml")}" aria-label="${t("tabStudioExportMusicXml")}">
               <span class="tab-tg-tool-text tab-tg-tool-text--short">XML</span>
             </button>
-            <button id="btn-tab-canvas-export-png" class="tab-tg-tool" type="button" title="PNG">🖼</button>
-            <button id="btn-tab-template" class="tab-tg-tool" type="button" title="Plantilla">📝</button>
-            <button id="btn-tab-canvas-metro" class="tab-tg-tool" type="button" title="Metrónomo">🥁</button>
-            <button id="btn-tab-speed-start" class="tab-tg-tool" type="button" title="${t("bpmRampLabel")}">⬆</button>
+            <button id="btn-tab-canvas-export-png" class="tab-tg-tool" type="button" title="PNG" aria-label="PNG">${icon("image")}</button>
+            <button id="btn-tab-template" class="tab-tg-tool" type="button" title="Plantilla" aria-label="Plantilla">${icon("lyrics")}</button>
+            <button id="btn-tab-canvas-metro" class="tab-tg-tool" type="button" title="Metrónomo" aria-label="Metrónomo">${icon("metronome")}</button>
+            <button id="btn-tab-speed-start" class="tab-tg-tool" type="button" title="${t("bpmRampLabel")}" aria-label="${t("bpmRampLabel")}">${icon("arrowUp")}</button>
           </div>
         </details>
       </aside>
@@ -313,7 +322,7 @@ export function buildScoreRehearsalMarkup(): string {
               <div
                 id="notation-measures-board"
                 class="notation-measures-board"
-                role="list"
+                role="group"
                 aria-label="${t("menuLyrics")}"
                 tabindex="-1"
                 hidden
@@ -352,13 +361,13 @@ export function buildScoreRehearsalMarkup(): string {
       <summary>ASCII tab · sections · simulator</summary>
       <div class="tab-toolbar tab-toolbar--ascii-play" style="margin-top:0.5rem;">
         <div class="tab-toolbar-group">
-          <button id="btn-notation-simulate" class="btn btn-primary btn-compact" type="button">▶ ${t("scoreTabPlay")}</button>
-          <button id="btn-tab-export-wav" class="btn btn-ghost btn-compact" type="button">💾</button>
+          <button id="btn-notation-simulate" class="btn btn-primary btn-compact" type="button">${icon("play", { size: 16 })} ${t("scoreTabPlay")}</button>
+          <button id="btn-tab-export-wav" class="btn btn-ghost btn-compact" type="button" title="WAV" aria-label="WAV">${icon("save")}</button>
         </div>
         <div class="tab-toolbar-group">
-          <button id="btn-tab-prev-page" class="btn btn-ghost btn-compact" type="button">⬅</button>
+          <button id="btn-tab-prev-page" class="btn btn-ghost btn-compact" type="button" aria-label="${t("scorePagePrev")}">${icon("arrowLeft")}</button>
           <span id="tab-page-inline" class="badge">${t("scorePageDash")}</span>
-          <button id="btn-tab-next-page" class="btn btn-ghost btn-compact" type="button">➡</button>
+          <button id="btn-tab-next-page" class="btn btn-ghost btn-compact" type="button" aria-label="${t("scorePageNext")}">${icon("arrowRight")}</button>
           <span id="tab-play-step" class="badge badge-accent">${t("scoreTabStepDash")}</span>
         </div>
       </div>
@@ -377,10 +386,10 @@ export function buildScoreRehearsalMarkup(): string {
 
     <div class="tab-composer">
       <div class="tab-composer-row">
-        <button id="btn-tab-step-prev" class="btn btn-ghost btn-compact">◀</button>
+        <button id="btn-tab-step-prev" class="btn btn-ghost btn-compact" aria-label="${t("scoreStepPrev")}">${icon("back")}</button>
         <input id="tab-step-input" type="number" min="1" value="1" style="width:4rem; text-align:center;" />
-        <button id="btn-tab-step-next" class="btn btn-ghost btn-compact">▶</button>
-        <button id="btn-tab-clear-step" class="btn btn-ghost btn-compact" style="margin-left:0.5rem; color:var(--error);">🗑 ${t("scoreTabClearStep")}</button>
+        <button id="btn-tab-step-next" class="btn btn-ghost btn-compact" aria-label="${t("scoreStepNext")}">${icon("chevronRight")}</button>
+        <button id="btn-tab-clear-step" class="btn btn-ghost btn-compact" style="margin-left:0.5rem; color:var(--error);">${icon("trash", { size: 16 })} ${t("scoreTabClearStep")}</button>
       </div>
       <div id="tab-chord-area" class="stack" style="gap:0.6rem; border-top:1px solid var(--border); padding-top:1rem;">
         <div style="display:flex; gap:0.5rem; align-items:center;">
@@ -395,9 +404,7 @@ export function buildScoreRehearsalMarkup(): string {
   </div>
   <!-- Exchange file playback view (rendered tab + audio) -->
   <div id="at-gp-view" style="display:none; padding:0.75rem 1rem;">
-    <div id="at-controls-panel" class="at-controls-panel" hidden>
-      <div id="at-track-list" class="at-track-list"></div>
-    </div>
+    <div id="at-player-bar"></div>
     <div id="at-container"></div>
   </div>
 </section>
@@ -416,7 +423,7 @@ export function buildScoreRehearsalMarkup(): string {
     <span class="label-muted" style="font-size:0.62rem; text-transform:uppercase; letter-spacing:0.5px; white-space:nowrap;">${t("backingLoopLabel")}</span>
     <button id="dock-loop-a" class="btn btn-ghost btn-compact" style="font-size:0.72rem; padding:0.15rem 0.5rem;" title="${t("backingLoopSetA")}">A</button>
     <button id="dock-loop-b" class="btn btn-ghost btn-compact" style="font-size:0.72rem; padding:0.15rem 0.5rem;" title="${t("backingLoopSetB")}">B</button>
-    <button id="btn-loop-clear" class="btn btn-ghost btn-compact" style="font-size:0.72rem; padding:0.15rem 0.45rem; display:none; color:var(--accent);" title="${t("backingLoopClear")}">✕</button>
+    <button id="btn-loop-clear" class="btn btn-ghost btn-compact" style="font-size:0.72rem; padding:0.15rem 0.45rem; display:none; color:var(--accent);" title="${t("backingLoopClear")}" aria-label="${t("backingLoopClear")}">${icon("close", { size: 14 })}</button>
     <span id="backing-loop-display" style="font-size:0.7rem; color:var(--muted);"></span>
   </div>
   <div id="waveform" style="margin-top:0.4rem;"></div>

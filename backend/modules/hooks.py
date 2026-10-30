@@ -8,9 +8,43 @@ import uuid
 
 from flask import Flask, Response, abort, g, request
 
-from modules.auth import get_current_member, role_permission_flag, upsert_member
-from modules.constants import APP_RUNTIME, SAAS_API_REQUIRE_AUTH
+from modules.extensions import extension_public_paths
+from modules.auth import get_current_member, role_permission_flag, trusted_auth_email, trusted_auth_id, trusted_auth_name, upsert_member
+from modules.constants import APP_RUNTIME, NATIVE_AUTH_ENABLED, SAAS_API_REQUIRE_AUTH
 from modules.db import db, now_iso
+
+
+# Endpoints reachable without a session: the pre-login SPA bootstrap, the auth
+# flows themselves, and endpoints that carry their own token/signed credential.
+# Everything else under /api requires an authenticated, active member.
+_PUBLIC_API_EXACT = frozenset({
+    "/api/health",
+    "/api/runtime/features",
+    "/api/saas/runtime",
+    "/api/auth/me",
+    "/api/auth/login",
+    "/api/auth/setup",
+    "/api/auth/logout",
+    "/api/auth/forgot-password",
+    "/api/auth/reset-password",
+    "/api/auth/sso",
+    "/api/internal/is-member",  # protected by the internal HMAC token
+    "/api/integrations/instagram/callback",  # OAuth callback (signed state)
+    "/api/integrations/google-drive/callback",  # OAuth callback (signed state)
+})
+
+
+def _is_public_api(path: str) -> bool:
+    if path in _PUBLIC_API_EXACT:
+        return True
+    # Join-by-code (GET shows the band, POST requests to join) — but NOT
+    # /api/join-requests/* which are admin actions.
+    if path.startswith("/api/join/"):
+        return True
+    # Instagram publish-media link carries a 192-bit token in the path.
+    if path.startswith("/api/integrations/instagram/publish-media/"):
+        return True
+    return False
 
 
 def register_hooks(app: Flask, logger: logging.Logger) -> None:
@@ -21,15 +55,15 @@ def register_hooks(app: Flask, logger: logging.Logger) -> None:
         g.request_id = incoming[:64] if incoming else uuid.uuid4().hex[:16]
 
     @app.before_request
-    def auto_register_cloudflare_member() -> None:
-        email = (request.headers.get("Cf-Access-Authenticated-User-Email") or "").strip().lower()
+    def auto_register_trusted_proxy_member() -> None:
+        email = trusted_auth_email().lower()
         if not email:
             return
-        name = (request.headers.get("Cf-Access-Authenticated-User-Name") or "").strip() or None
-        cf_user_id = (request.headers.get("Cf-Access-Authenticated-User-Id") or "").strip() or None
+        name = trusted_auth_name()
+        proxy_user_id = trusted_auth_id()
         try:
-            # Check if the CF email matches an existing member's alt_email.
-            # If so, bump last_seen without creating a duplicate account.
+            # Check if the trusted-proxy email matches an existing member's
+            # alt_email. If so, bump last_seen without creating a duplicate account.
             with db() as conn:
                 alt_row = conn.execute(
                     "SELECT id FROM band_members WHERE alt_email = ?", (email,)
@@ -40,9 +74,21 @@ def register_hooks(app: Flask, logger: logging.Logger) -> None:
                         (now_iso(), now_iso(), int(alt_row["id"])),
                     )
                     return
-            upsert_member(email=email, name=name, role=None, cf_user_id=cf_user_id, source="cloudflare_header", active=1)
+                # Mirror the native setup wizard: the very first person to ever show
+                # up (native or SSO) becomes admin, not a "member" who can't manage
+                # their own instance. upsert_member() itself defaults new members to
+                # "member" — only override that for this specific first-ever case.
+                is_first_ever = int(conn.execute("SELECT COUNT(*) FROM band_members").fetchone()[0] or 0) == 0
+            upsert_member(
+                email=email,
+                name=name,
+                role="admin" if is_first_ever else None,
+                cf_user_id=proxy_user_id,
+                source="trusted_proxy_header",
+                active=1,
+            )
         except Exception:
-            logger.warning("could_not_upsert_cloudflare_member", exc_info=True)
+            logger.warning("could_not_upsert_trusted_proxy_member", exc_info=True)
 
     @app.before_request
     def enforce_saas_api_authentication() -> None:
@@ -59,11 +105,32 @@ def register_hooks(app: Flask, logger: logging.Logger) -> None:
             "/api/auth/login",
             "/api/auth/setup",
             "/api/auth/me",
-            "/api/billing/webhook",
-        }
+        } | extension_public_paths()
         if request.path in public_paths:
             return
         if request.path.startswith("/api/fleet/"):
+            return
+        member = get_current_member()
+        if member is None or int(member["active"] or 0) != 1:
+            abort(401, description="authentication required")
+
+    @app.before_request
+    def enforce_native_authentication() -> None:
+        # With native auth on (the default, and the only auth on the public
+        # multi-tenant instances now that the trusted header is disabled there),
+        # /api requires a logged-in active member except for the public
+        # allowlist. Instances behind a trusted proxy (Cloudflare Access on
+        # studio/music) still authenticate via the header → get_current_member()
+        # returns their member here, so they are unaffected.
+        if not NATIVE_AUTH_ENABLED:
+            return
+        if request.method == "OPTIONS":
+            return
+        if not request.path.startswith("/api/"):
+            return
+        if APP_RUNTIME == "saas" and SAAS_API_REQUIRE_AUTH:
+            return  # the saas hook above already enforced this
+        if _is_public_api(request.path):
             return
         member = get_current_member()
         if member is None or int(member["active"] or 0) != 1:
@@ -112,5 +179,11 @@ def register_hooks(app: Flask, logger: logging.Logger) -> None:
         resp.headers["X-Content-Type-Options"] = "nosniff"
         resp.headers["X-Frame-Options"] = "DENY"
         resp.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-        resp.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
+        # Micrófono para la propia web (grabar tomas, afinador): «microphone=()» lo bloqueaba en la imagen todo-en-uno.
+        resp.headers["Permissions-Policy"] = "geolocation=(), camera=(), microphone=(self)"
+        # La misma CSP que deploy/security-headers.conf (la SPA la sirve Flask en la imagen todo-en-uno).
+        if resp.mimetype == "text/html":
+            resp.headers["Content-Security-Policy"] = (
+                "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' blob: data:; worker-src 'self' blob:; frame-src https://www.youtube.com https://www.youtube-nocookie.com; frame-ancestors 'self'; base-uri 'self'; form-action 'self'; object-src 'none'; manifest-src 'self'"
+            )
         return resp

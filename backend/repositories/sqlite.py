@@ -6,6 +6,7 @@ import sqlite3
 from datetime import datetime, timezone
 
 from modules.constants import APP_RUNTIME, DB_PATH
+from modules.extensions import ensure_extension_schemas
 
 
 def now_iso() -> str:
@@ -60,24 +61,6 @@ def migrate_schema(conn: sqlite3.Connection) -> None:
         )
         """
     )
-    if APP_RUNTIME == "saas":
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS saas_pro_grants (
-              id INTEGER PRIMARY KEY AUTOINCREMENT,
-              band_key TEXT NOT NULL UNIQUE,
-              band_name TEXT,
-              contact_email TEXT,
-              seats INTEGER NOT NULL DEFAULT 5,
-              starts_at TEXT,
-              ends_at TEXT,
-              active INTEGER NOT NULL DEFAULT 1,
-              note TEXT,
-              created_at TEXT NOT NULL,
-              updated_at TEXT NOT NULL
-            )
-            """
-        )
     cols_events = {row[1] for row in conn.execute("PRAGMA table_info(events)").fetchall()}
     if "location" not in cols_events:
         conn.execute("ALTER TABLE events ADD COLUMN location TEXT")
@@ -185,6 +168,10 @@ def migrate_schema(conn: sqlite3.Connection) -> None:
     )
     if "password_hash" not in cols_members:
         conn.execute("ALTER TABLE band_members ADD COLUMN password_hash TEXT")
+    if "avatar_url" not in cols_members:
+        conn.execute("ALTER TABLE band_members ADD COLUMN avatar_url TEXT")
+    if "theme_preference" not in cols_members:
+        conn.execute("ALTER TABLE band_members ADD COLUMN theme_preference TEXT")
     cols_recordings = {row[1] for row in conn.execute("PRAGMA table_info(song_recordings)").fetchall()}
     if "recording_type" not in cols_recordings:
         conn.execute("ALTER TABLE song_recordings ADD COLUMN recording_type TEXT NOT NULL DEFAULT 'take'")
@@ -295,6 +282,31 @@ def migrate_schema(conn: sqlite3.Connection) -> None:
         );
         """
     )
+    # Per-track Guitar Pro 7 document (alphaTab Score) + version history (additive).
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS arrangement_track_doc (
+          track_id INTEGER PRIMARY KEY REFERENCES arrangement_tracks(id) ON DELETE CASCADE,
+          gp_data BLOB NOT NULL,
+          size_bytes INTEGER NOT NULL DEFAULT 0,
+          revision INTEGER NOT NULL DEFAULT 0,
+          updated_at TEXT NOT NULL,
+          updated_by TEXT
+        );
+        CREATE TABLE IF NOT EXISTS arrangement_track_doc_history (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          track_id INTEGER NOT NULL REFERENCES arrangement_tracks(id) ON DELETE CASCADE,
+          gp_data BLOB NOT NULL,
+          size_bytes INTEGER NOT NULL DEFAULT 0,
+          sha256 TEXT NOT NULL,
+          revision INTEGER NOT NULL DEFAULT 0,
+          author TEXT,
+          label TEXT,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_track_doc_history_track ON arrangement_track_doc_history(track_id, id);
+        """
+    )
     cols_track_tab = {row[1] for row in conn.execute("PRAGMA table_info(arrangement_track_tab)").fetchall()}
     if "sections_json" not in cols_track_tab:
         conn.execute("ALTER TABLE arrangement_track_tab ADD COLUMN sections_json TEXT NOT NULL DEFAULT '{}'")
@@ -340,6 +352,39 @@ def migrate_schema(conn: sqlite3.Connection) -> None:
     )
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_auth_sessions_token ON auth_sessions(token)"
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS password_reset_tokens (
+          id         INTEGER PRIMARY KEY AUTOINCREMENT,
+          token      TEXT NOT NULL UNIQUE,
+          member_id  INTEGER NOT NULL REFERENCES band_members(id) ON DELETE CASCADE,
+          created_at TEXT NOT NULL,
+          expires_at TEXT NOT NULL,
+          used_at    TEXT
+        )
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_token ON password_reset_tokens(token)"
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS member_join_requests (
+          id               INTEGER PRIMARY KEY AUTOINCREMENT,
+          email            TEXT NOT NULL,
+          name             TEXT,
+          password_hash    TEXT NOT NULL,
+          instruments_json TEXT NOT NULL DEFAULT '[]',
+          status           TEXT NOT NULL DEFAULT 'pending',
+          requested_at     TEXT NOT NULL,
+          decided_at       TEXT
+        )
+        """
+    )
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_member_join_requests_pending_email"
+        " ON member_join_requests(email) WHERE status = 'pending'"
     )
     conn.execute(
         """
@@ -411,6 +456,12 @@ def migrate_schema(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE song_recordings ADD COLUMN source_type TEXT NOT NULL DEFAULT 'local'")
     if "drive_file_id" not in cols_recordings:
         conn.execute("ALTER TABLE song_recordings ADD COLUMN drive_file_id TEXT")
+    if "section" not in cols_recordings:
+        # Which song section this take covers (verse, chorus, ...) — same
+        # canonical vocabulary as MusicXML measure section badges
+        # (utils/section-type-label.ts), free-text so a recording made
+        # before this field existed just shows unset instead of breaking.
+        conn.execute("ALTER TABLE song_recordings ADD COLUMN section TEXT")
 
     runtime = os.environ.get("APP_RUNTIME", APP_RUNTIME).strip().lower()
     if runtime == "saas":
@@ -421,11 +472,8 @@ def migrate_schema(conn: sqlite3.Connection) -> None:
               slug TEXT NOT NULL UNIQUE,
               name TEXT NOT NULL,
               plan_tier TEXT NOT NULL DEFAULT 'community',
-              stripe_customer_id TEXT,
-              stripe_subscription_id TEXT,
-              subscription_status TEXT,
               band_limit INTEGER NOT NULL DEFAULT 1,
-              seat_limit_per_band INTEGER NOT NULL DEFAULT 5,
+              seat_limit_per_band INTEGER NOT NULL DEFAULT 0,
               active INTEGER NOT NULL DEFAULT 1,
               created_at TEXT NOT NULL,
               updated_at TEXT NOT NULL
@@ -455,7 +503,7 @@ def migrate_schema(conn: sqlite3.Connection) -> None:
               band_key TEXT NOT NULL,
               band_name TEXT NOT NULL,
               instance_url TEXT NOT NULL,
-              seat_limit INTEGER NOT NULL DEFAULT 5,
+              seat_limit INTEGER NOT NULL DEFAULT 0,
               status TEXT NOT NULL DEFAULT 'pending',
               stats_json TEXT NOT NULL DEFAULT '{}',
               provisioned_at TEXT,
@@ -465,20 +513,33 @@ def migrate_schema(conn: sqlite3.Connection) -> None:
             )
             """
         )
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS stripe_webhook_events (
-              id INTEGER PRIMARY KEY AUTOINCREMENT,
-              event_id TEXT NOT NULL UNIQUE,
-              payload_json TEXT NOT NULL,
-              created_at TEXT NOT NULL
-            )
-            """
-        )
+
+    ensure_extension_schemas(conn, runtime)
 
 
 def init_db() -> None:
+    """Crea y migra el esquema. gunicorn arranca varios workers y cada uno importa la app y llama
+    aquí a la vez: con una base nueva, dos ALTER TABLE iguales chocaban («duplicate column name») y
+    el worker que perdía tumbaba el contenedor (visto en la puerta a11y de la CI, y le pasaría al primer
+    arranque de cada banda nueva). Un candado de fichero junto a la base hace que migre uno detrás de otro."""
     os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
+    try:
+        import fcntl
+    except ImportError:  # Windows (app de escritorio): un solo proceso, no hay carrera
+        _init_db()
+        return
+    if DB_PATH.startswith(":memory:") or DB_PATH.startswith("file::memory:"):
+        _init_db()
+        return
+    with open(f"{DB_PATH}.init.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            _init_db()
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+def _init_db() -> None:
     with db() as conn:
         conn.executescript(
             """
@@ -685,22 +746,4 @@ def init_db() -> None:
             );
         """
         )
-        if APP_RUNTIME == "saas":
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS saas_pro_grants (
-                  id INTEGER PRIMARY KEY AUTOINCREMENT,
-                  band_key TEXT NOT NULL UNIQUE,
-                  band_name TEXT,
-                  contact_email TEXT,
-                  seats INTEGER NOT NULL DEFAULT 5,
-                  starts_at TEXT,
-                  ends_at TEXT,
-                  active INTEGER NOT NULL DEFAULT 1,
-                  note TEXT,
-                  created_at TEXT NOT NULL,
-                  updated_at TEXT NOT NULL
-                )
-                """
-            )
         migrate_schema(conn)

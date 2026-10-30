@@ -1,5 +1,6 @@
 import { loadPracticeLog, deletePracticeSession, getStreakDays, getWeekTotalSeconds } from "../utils/practice-log";
 import { t } from "../i18n";
+import { icon } from "../utils/icons";
 
 function pad(n: number): string { return String(n).padStart(2, "0"); }
 
@@ -73,7 +74,7 @@ export function mountPracticeLogPage(cont: HTMLElement): void {
                   <strong>${s.date}</strong>
                   <span style="margin-left:0.6rem; font-size:0.82rem; color:var(--accent);">${formatDuration(s.durationSeconds)}</span>
                 </div>
-                <button class="btn btn-ghost btn-compact del-session-btn" data-id="${s.id}" style="font-size:0.7rem; color:var(--muted);">🗑</button>
+                <button class="btn btn-ghost btn-compact del-session-btn" data-id="${s.id}" style="font-size:0.7rem; color:var(--muted);" aria-label="${t("genericDelete")}">${icon("trash", { size: 16 })}</button>
               </div>
               ${s.notes ? `<div style="font-size:0.8rem; color:var(--muted); margin-top:0.3rem;">${escapeHtml(s.notes)}</div>` : ""}
             </div>`).join("")}

@@ -12,6 +12,13 @@ from modules.auth import validate_band_key, validate_optional_email
 from modules.db import now_iso
 from modules.validation import ensure_size
 
+# Seat limits: 0 = unlimited (columns are NOT NULL; SAAS_SEAT_LIMIT=0 also means no cap).
+# Community matches what riffbase.org promises: any band, free, no member limit.
+PLAN_LIMITS: dict[str, dict[str, int]] = {
+    "community": {"bands": 1, "seats_per_band": 0},
+    "organization": {"bands": 25, "seats_per_band": 0},
+}
+
 VALID_ORG_ROLES = {"org_owner", "org_admin", "band_admin"}
 VALID_BAND_STATUSES = {"pending", "active", "suspended", "archived"}
 
@@ -30,23 +37,29 @@ def normalize_org_role(raw: object) -> str:
     return role if role in VALID_ORG_ROLES else "org_admin"
 
 
-def get_org_member(conn: sqlite3.Connection, email: str) -> sqlite3.Row | None:
-    return conn.execute(
-        """
+def get_org_member(conn: sqlite3.Connection, email: str, org_id: int | None = None) -> sqlite3.Row | None:
+    """Active membership of `email`: in `org_id` when given, else the user's first org."""
+    sql = """
         SELECT m.*, o.slug AS org_slug, o.name AS org_name, o.plan_tier, o.band_limit,
                o.seat_limit_per_band, o.active AS org_active
         FROM organization_members m
         JOIN organizations o ON o.id = m.org_id
         WHERE lower(trim(m.email)) = ? AND m.active = 1 AND o.active = 1
-        ORDER BY m.id ASC
-        LIMIT 1
-        """,
-        ((email or "").strip().lower(),),
-    ).fetchone()
+    """
+    params: list[object] = [(email or "").strip().lower()]
+    if org_id is not None:
+        sql += " AND m.org_id = ?"
+        params.append(int(org_id))
+    sql += " ORDER BY m.id ASC LIMIT 1"
+    return conn.execute(sql, params).fetchone()
 
 
-def require_org_role(conn: sqlite3.Connection, email: str, allowed: set[str]) -> sqlite3.Row:
-    row = get_org_member(conn, email)
+def require_org_role(
+    conn: sqlite3.Connection, email: str, allowed: set[str], org_id: int | None = None
+) -> sqlite3.Row:
+    """Abort 403 unless `email` holds one of `allowed` in `org_id` (or in their first org
+    when `org_id` is None — only for endpoints that act on "my organization")."""
+    row = get_org_member(conn, email, org_id)
     if not row:
         abort(403, description="organization membership required")
     if str(row["role"] or "") not in allowed:
@@ -68,15 +81,16 @@ def create_organization(
     if not owner:
         abort(400, description="owner_email is required")
     ensure_size(owner, 220, "owner_email")
+    limits = PLAN_LIMITS.get(plan_tier, PLAN_LIMITS["community"])
     now = now_iso()
     try:
         cur = conn.execute(
             """
             INSERT INTO organizations
               (slug, name, plan_tier, band_limit, seat_limit_per_band, active, created_at, updated_at)
-            VALUES (?, ?, ?, 1, 5, 1, ?, ?)
+            VALUES (?, ?, ?, ?, ?, 1, ?, ?)
             """,
-            (slug_norm, name, plan_tier, now, now),
+            (slug_norm, name, plan_tier, limits["bands"], limits["seats_per_band"], now, now),
         )
     except sqlite3.IntegrityError:
         abort(409, description="organization slug already exists")
@@ -149,7 +163,7 @@ def add_organization_band(
     url = (instance_url or "").strip()
     if not url.startswith("http"):
         abort(400, description="instance_url must be an absolute http(s) URL")
-    seats = seat_limit if seat_limit is not None else int(org["seat_limit_per_band"] or 5)
+    seats = seat_limit if seat_limit is not None else int(org["seat_limit_per_band"] or 0)
     now = now_iso()
     try:
         cur = conn.execute(

@@ -18,6 +18,10 @@ function parseDrumsPreset(v: unknown): RehearsalPrefs["tabSimPresetDrums"] {
   return s === "tight" || s === "room" ? s : "tight";
 }
 
+function parsePlayerView(v: unknown): RehearsalPrefs["playerView"] {
+  return v === "tab" || v === "score" ? v : "both";
+}
+
 export function readRehearsalPrefs(): RehearsalPrefs {
   try {
     const raw = localStorage.getItem(`${STORAGE_PREFIX}-rehearsal-prefs`);
@@ -37,6 +41,12 @@ export function readRehearsalPrefs(): RehearsalPrefs {
         parsed.scoreOverlayVisible === true || parsed.notationViewMode === "score",
       lyricsOverlayVisible: parsed.lyricsOverlayVisible === true,
       notationViewMode: parsed.notationViewMode === "score" ? "score" : "tab",
+      playerDetailed: parsed.playerDetailed === true,
+      playerView: parsePlayerView(parsed.playerView),
+      playerLayout: parsed.playerLayout === "page" || parsed.playerLayout === "horizontal" ? parsed.playerLayout : null,
+      playerMetronome: parsed.playerMetronome === true,
+      playerCountIn: parsed.playerCountIn === true,
+      playerScale: Math.min(1.6, Math.max(0.5, Number(parsed.playerScale) || 0.9)),
     };
   } catch {
     return {
@@ -53,11 +63,21 @@ export function readRehearsalPrefs(): RehearsalPrefs {
       scoreOverlayVisible: false,
       lyricsOverlayVisible: false,
       notationViewMode: "tab",
+      playerDetailed: false,
+      playerView: "both",
+      playerLayout: null,
+      playerMetronome: false,
+      playerCountIn: false,
+      playerScale: 0.9,
     };
   }
 }
 
 export function writeRehearsalPrefs(patch: Partial<RehearsalPrefs>): void {
   const current = readRehearsalPrefs();
-  localStorage.setItem(`${STORAGE_PREFIX}-rehearsal-prefs`, JSON.stringify({ ...current, ...patch }));
+  try {
+    localStorage.setItem(`${STORAGE_PREFIX}-rehearsal-prefs`, JSON.stringify({ ...current, ...patch }));
+  } catch {
+    /* storage unavailable (private mode) — prefs stay in memory only */
+  }
 }

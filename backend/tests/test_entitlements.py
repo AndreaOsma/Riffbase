@@ -36,11 +36,25 @@ class EntitlementsTests(unittest.TestCase):
         self.tmp.cleanup()
         os.environ.pop("APP_RUNTIME", None)
         os.environ.pop("SAAS_SEAT_LIMIT", None)
+        # Drop the module that bound SAAS_SEAT_LIMIT at import time, so a
+        # later test that imports it lazily does not keep this limit.
+        sys.modules.pop("modules.entitlements", None)
+        sys.modules.pop("modules.constants", None)
 
     def test_seat_limit_from_env(self) -> None:
         with self.db() as conn:
             self.assertEqual(self.ent.get_seat_limit(conn), 2)
             self.assertEqual(self.ent.count_active_seats(conn), 0)
+
+    def test_no_seat_limit_without_env(self) -> None:
+        os.environ.pop("SAAS_SEAT_LIMIT", None)
+        sys.modules.pop("modules.entitlements", None)
+        sys.modules.pop("modules.constants", None)
+        importlib.import_module("modules.constants")
+        ent = importlib.import_module("modules.entitlements")
+        with self.db() as conn:
+            self.assertIsNone(ent.get_seat_limit(conn))
+            ent.assert_can_add_active_member(conn)
 
     def test_assert_blocks_when_full(self) -> None:
         with self.db() as conn:

@@ -20,7 +20,7 @@ export function updateSongGpAttachUi(hasGpFile: boolean): void {
 }
 
 async function loadAttachedGpForSong(songId: string): Promise<void> {
-  const resp = await fetch(`${API_SONGS}/${songId}/gpfile`, { credentials: "same-origin" });
+  const resp = await fetch(`${API_SONGS}/${songId}/gpfile`, { credentials: "include" });
   if (!resp.ok) return;
   const buf = await resp.arrayBuffer();
   RS.gpFileBytes = new Uint8Array(buf);
@@ -58,7 +58,7 @@ export function registerSongGpAttachControls(resolveSongId: () => string): void 
         method: "PUT",
         headers: { "Content-Type": "application/octet-stream", "X-Filename": file.name },
         body: buf,
-        credentials: "same-origin",
+        credentials: "include",
       });
       updateSongGpAttachUi(true);
       await loadAttachedGpForSong(songId);
@@ -74,7 +74,7 @@ export function registerSongGpAttachControls(resolveSongId: () => string): void 
     const songId = resolveSongId();
     if (!songId) return;
     try {
-      await fetchOk(`${API_SONGS}/${songId}/gpfile`, { method: "DELETE", credentials: "same-origin" });
+      await fetchOk(`${API_SONGS}/${songId}/gpfile`, { method: "DELETE", credentials: "include" });
       resetToCanvasTabView();
       updateSongGpAttachUi(false);
       showToast(t("songGpDeleteOk"), "success");

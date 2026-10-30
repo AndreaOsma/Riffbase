@@ -7,6 +7,7 @@ import { isTabCanvasJson } from "../osmd/TabEditorCanvas";
 import type { TabEditorCanvas } from "../osmd/TabEditorCanvas";
 import { TAB_DUR_TOOLTIPS, type TabDur } from "../osmd/tab-data";
 import { RS } from "./rehearsal-state";
+import { icon as svgIcon } from "../utils/icons";
 
 export function syncScoreToggleLabels(visible: boolean): void {
   const label = visible ? t("tabStudioHideScore") : t("tabStudioShowScore");
@@ -48,8 +49,9 @@ export function setTabCanvasPlayUi(playing: boolean): void {
   if (!btn) return;
   const icon = btn.querySelector(".tab-tg-tool-icon");
   const text = btn.querySelector(".tab-tg-tool-text");
-  if (icon) icon.textContent = playing ? "■" : "▶";
-  else btn.textContent = playing ? "■" : "▶";
+  const glyph = svgIcon(playing ? "stop" : "play");
+  if (icon) icon.innerHTML = glyph;
+  else btn.innerHTML = glyph;
   const label = playing ? t("tabStudioStop") : t("tabStudioListen");
   if (text) text.textContent = label;
   btn.setAttribute("aria-pressed", playing ? "true" : "false");
@@ -177,14 +179,4 @@ export function focusTabCanvas(): void {
     return;
   }
   document.querySelector<HTMLCanvasElement>("canvas.tab-measure-canvas")?.focus({ preventScroll: true });
-}
-
-/** @deprecated Canvas-internal track table removed; use renderArrangementTrackStrip. */
-export function renderTabTrackTable(_editor?: unknown): void {
-  renderArrangementTrackStrip();
-}
-
-/** @deprecated */
-export function renderTabTrackStrip(_editor?: unknown): void {
-  renderArrangementTrackStrip();
 }

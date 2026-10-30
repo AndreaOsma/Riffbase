@@ -1,23 +1,55 @@
-"""Cloudflare Access identity, roles, member upsert, and native session helpers."""
+"""Trusted-proxy (SSO) identity, roles, member upsert, and native session helpers."""
 from __future__ import annotations
 
 import re
 import secrets as _secrets
 import sqlite3
 from datetime import datetime, timedelta, timezone
+from html import escape as _escape
 
 from flask import abort, request
 
 from modules.constants import (
-    APP_RUNTIME,
-    SAAS_PRO_GRANTS_OPERATOR_EMAIL,
+    RIFFBASE_BAND_NAME,
+    RIFFBASE_INITIAL_ADMIN_EMAIL,
+    RIFFBASE_PUBLIC_URL,
+    RIFFBASE_TRUSTED_AUTH_HEADER,
+    RIFFBASE_TRUSTED_AUTH_ID_HEADER,
+    RIFFBASE_TRUSTED_AUTH_NAME_HEADER,
 )
 from modules.db import db, get_setting, now_iso
+from modules.mailer import branded_email_html, send_email
 from modules.settings_io import parse_setting_bool
 from modules.validation import ensure_size
 
 SESSION_COOKIE = "riffbase_session"
 SESSION_DAYS = 30
+INVITE_TOKEN_TTL_MINUTES = 60 * 24 * 7  # a week — an admin-sent invite shouldn't expire as fast as a self-requested reset link
+
+
+# ---------------------------------------------------------------------------
+# Trusted-proxy headers (external SSO) — see RIFFBASE_TRUSTED_AUTH_HEADER
+# in modules/constants.py. Centralized here so every call site honors the
+# same configurable header instead of a Cloudflare-specific one hardcoded
+# in five different places (the original shape of this module).
+# ---------------------------------------------------------------------------
+
+def trusted_auth_email() -> str:
+    if not RIFFBASE_TRUSTED_AUTH_HEADER:
+        return ""
+    return (request.headers.get(RIFFBASE_TRUSTED_AUTH_HEADER) or "").strip()
+
+
+def trusted_auth_name() -> str | None:
+    if not RIFFBASE_TRUSTED_AUTH_NAME_HEADER:
+        return None
+    return (request.headers.get(RIFFBASE_TRUSTED_AUTH_NAME_HEADER) or "").strip() or None
+
+
+def trusted_auth_id() -> str | None:
+    if not RIFFBASE_TRUSTED_AUTH_ID_HEADER:
+        return None
+    return (request.headers.get(RIFFBASE_TRUSTED_AUTH_ID_HEADER) or "").strip() or None
 
 
 # ---------------------------------------------------------------------------
@@ -78,8 +110,8 @@ def get_current_member() -> sqlite3.Row | None:
         member = get_member_from_session(token)
         if member is not None:
             return member
-    # 2. Cloudflare Access header — match primary email or alt_email
-    email = (request.headers.get("Cf-Access-Authenticated-User-Email") or "").strip().lower()
+    # 2. Trusted external auth header (SSO/reverse-proxy) — match primary email or alt_email
+    email = trusted_auth_email().lower()
     if not email:
         return None
     with db() as conn:
@@ -152,7 +184,7 @@ def history_author_from_request() -> str:
         label = member_display_label(member)
         if label:
             return label
-    header = (request.headers.get("Cf-Access-Authenticated-User-Email") or "").strip()
+    header = trusted_auth_email()
     data = request.get_json(silent=True) or {}
     return header or str(data.get("author") or "").strip() or "studio"
 
@@ -177,8 +209,8 @@ def upsert_member(
     source: str = "manual",
     active: int = 1,
     bump_last_seen: bool = True,
-) -> tuple[bool, bool]:
-    """Return (created, was_updated). For existing rows, was_updated is only True if data (or last_seen) actually changed.
+) -> tuple[bool, bool, int]:
+    """Return (created, was_updated, member_id). For existing rows, was_updated is only True if data (or last_seen) actually changed.
 
     *bump_last_seen* False: used by Access directory sync; does not set last_seen and skips UPDATE if nothing
     (name, role, active, cf id, source) would change—so bulk sync does not report fake "updated" for every user.
@@ -225,7 +257,7 @@ def upsert_member(
                 and n_src == old_src_s
             )
             if data_same and not bump_last_seen:
-                return False, False
+                return False, False, rid
             if int(active) == 1 and old_active != 1:
                 from modules.entitlements import assert_can_add_active_member
 
@@ -245,18 +277,62 @@ def upsert_member(
                     " WHERE id = ?",
                     (name, role_norm, active, cf_user_id, source, now, rid),
                 )
-            return False, True
+            return False, True, rid
         insert_role = role_norm or "member"
         if int(active) == 1:
             from modules.entitlements import assert_can_add_active_member
 
             assert_can_add_active_member(conn)
-        conn.execute(
+        cur = conn.execute(
             "INSERT INTO band_members (email, name, role, active, cf_user_id, source, last_seen_at, created_at, updated_at)"
             " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (email_norm, name, insert_role, active, cf_user_id, source, now, now, now),
         )
-        return True, False
+        return True, False, int(cur.lastrowid)
+
+
+def send_member_invite_email(member_id: int, email: str) -> None:
+    """Best-effort: emails a newly-added member a link to set their password.
+
+    Reuses the same password_reset_tokens table/flow as "forgot password" —
+    a brand-new member with no password set is in the same situation as
+    someone who forgot theirs, just triggered by an admin instead of by the
+    member themselves. Silently a no-op if Resend isn't configured for this
+    instance (send_email already logs that case)."""
+    token = _secrets.token_urlsafe(32)
+    now = now_iso()
+    expires = (
+        datetime.now(timezone.utc) + timedelta(minutes=INVITE_TOKEN_TTL_MINUTES)
+    ).strftime("%Y-%m-%dT%H:%M:%SZ")
+    with db() as conn:
+        conn.execute(
+            "INSERT INTO password_reset_tokens (token, member_id, created_at, expires_at)"
+            " VALUES (?, ?, ?, ?)",
+            (token, member_id, now, expires),
+        )
+    base_url = RIFFBASE_PUBLIC_URL or f"{request.scheme}://{request.host}"
+    set_password_url = f"{base_url}/?view=reset-password&token={token}"
+    band_name = RIFFBASE_BAND_NAME or "Riffbase"
+    send_email(
+        to=email,
+        subject=f"Te han añadido a {band_name} en Riffbase",
+        html=branded_email_html(
+            eyebrow="Cloud Beta",
+            title="Ya formas parte de la banda",
+            body=(
+                f"Te han añadido como miembro de {_escape(band_name)} en Riffbase. "
+                f"Elige tu contraseña para entrar — este enlace caduca en 7 días."
+            ),
+            cta_label="Elegir contraseña y entrar",
+            cta_url=set_password_url,
+            tagline="Tus reglas, tu rock.",
+        ),
+        text=(
+            f"Te han añadido como miembro de {band_name} en Riffbase.\n\n"
+            f"Elige tu contraseña aquí: {set_password_url}\n\n"
+            f"Este enlace caduca en 7 días."
+        ),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -281,16 +357,6 @@ def require_admin_or_manager() -> None:
         abort(403, description="admin or manager role required to manage members")
 
 
-def require_saas_pro_grants_operator() -> None:
-    if APP_RUNTIME != "saas":
-        abort(404)
-    if not SAAS_PRO_GRANTS_OPERATOR_EMAIL:
-        abort(403, description="saas pro grants operator not configured")
-    email = (request.headers.get("Cf-Access-Authenticated-User-Email") or "").strip().lower()
-    if not email or email != SAAS_PRO_GRANTS_OPERATOR_EMAIL:
-        abort(403, description="saas pro grants operator only")
-
-
 def require_admin_or_bootstrap_settings() -> None:
     with db() as conn:
         admin_n = int(
@@ -302,6 +368,26 @@ def require_admin_or_bootstrap_settings() -> None:
     member = get_current_member()
     if not member or int(member["active"] or 0) != 1 or member["role"] != "admin":
         abort(403, description="admin role required")
+
+
+def require_admin_manager_or_bootstrap_settings() -> None:
+    """Like require_admin_or_bootstrap_settings, but a manager (not just an
+    admin) can also pass — scoped to brand identity specifically, which a
+    manager reasonably needs to touch without being handed full admin."""
+    with db() as conn:
+        admin_n = int(
+            conn.execute("SELECT COUNT(*) FROM band_members WHERE active = 1 AND role = 'admin'").fetchone()[0] or 0
+        )
+    if admin_n == 0:
+        require_active_non_viewer()
+        return
+    member = get_current_member()
+    if (
+        not member
+        or int(member["active"] or 0) != 1
+        or str(member["role"] or "").strip().lower() not in {"admin", "manager"}
+    ):
+        abort(403, description="admin or manager role required")
 
 
 def count_active_admins(conn: sqlite3.Connection) -> int:
@@ -317,7 +403,6 @@ def settings_acl_for_request(conn: sqlite3.Connection) -> dict[str, bool]:
             "theme_editable": False,
             "branding_identity_editable": False,
             "advanced_editable": False,
-            "saas_grants_editable": False,
         }
     role = str(member["role"] or "member")
     if role == "viewer":
@@ -325,23 +410,14 @@ def settings_acl_for_request(conn: sqlite3.Connection) -> dict[str, bool]:
             "theme_editable": False,
             "branding_identity_editable": False,
             "advanced_editable": False,
-            "saas_grants_editable": False,
         }
     admin_n = count_active_admins(conn)
     bootstrap = admin_n == 0
     is_admin = role == "admin"
-    hdr_email = (request.headers.get("Cf-Access-Authenticated-User-Email") or "").strip().lower()
-    saas_grants_editable = (
-        APP_RUNTIME == "saas"
-        and bool(SAAS_PRO_GRANTS_OPERATOR_EMAIL)
-        and bool(hdr_email)
-        and hdr_email == SAAS_PRO_GRANTS_OPERATOR_EMAIL
-    )
     return {
         "theme_editable": role in {"admin", "manager", "member"},
-        "branding_identity_editable": is_admin or bootstrap,
+        "branding_identity_editable": is_admin or role == "manager" or bootstrap,
         "advanced_editable": is_admin or bootstrap,
-        "saas_grants_editable": saas_grants_editable,
     }
 
 
@@ -362,19 +438,6 @@ def validate_optional_email(value: str | None, field: str) -> str | None:
     if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
         abort(400, description=f"'{field}' is not a valid email")
     return email
-
-
-def is_grant_active_now(active_flag: int, starts_at: str | None, ends_at: str | None) -> bool:
-    if int(active_flag or 0) != 1:
-        return False
-    now = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    start_text = (starts_at or "").strip()
-    end_text = (ends_at or "").strip()
-    if start_text and start_text > now:
-        return False
-    if end_text and end_text < now:
-        return False
-    return True
 
 
 def role_permission_flag(conn: sqlite3.Connection, key: str, default: bool) -> bool:
@@ -431,3 +494,28 @@ def require_social_manage(conn: sqlite3.Connection) -> None:
     acl = social_acl_for_request(conn)
     if not acl.get("manage"):
         abort(403, description="social integration manage permission required")
+
+
+def seed_initial_admin_if_needed() -> None:
+    """Called once at app startup (app.py, right after init_db()). A tenant
+    created via riffbase.org's "create a band" flow gets its creator's email
+    baked in as RIFFBASE_INITIAL_ADMIN_EMAIL at provision time — that person
+    already has a central account there, so this seeds the first admin
+    automatically instead of showing the manual /api/auth/setup wizard.
+    password_hash stays NULL: login always goes through the central check
+    in routes/auth.py's auth_login(), same as any other migrated account.
+    A no-op on self-hosted instances (env var unset) or if setup already
+    happened some other way (band_members not empty)."""
+    if not RIFFBASE_INITIAL_ADMIN_EMAIL:
+        return
+    with db() as conn:
+        count = int(conn.execute("SELECT COUNT(*) FROM band_members").fetchone()[0] or 0)
+        if count > 0:
+            return
+        now = now_iso()
+        conn.execute(
+            "INSERT INTO band_members"
+            " (email, role, active, source, last_seen_at, created_at, updated_at)"
+            " VALUES (?, 'admin', 1, 'central', ?, ?, ?)",
+            (RIFFBASE_INITIAL_ADMIN_EMAIL, now, now, now),
+        )

@@ -1,3 +1,4 @@
+import { icon } from "../../utils/icons";
 import { t } from "../../i18n";
 
 export function ensureMobileTopbarChrome(): void {
@@ -10,7 +11,7 @@ export function ensureMobileTopbarChrome(): void {
     back.className = "topbar-back-btn";
     back.hidden = true;
     back.setAttribute("aria-label", t("shellMobileBack"));
-    back.textContent = "‹";
+    back.innerHTML = icon("back", { size: 22 });
     start.insertBefore(back, start.firstChild);
   }
   const center = document.querySelector(".topbar-center");
@@ -98,6 +99,6 @@ export function ensureTopbarHomeButton(routeIndex: string): void {
   link.className = "btn btn-ghost btn-compact topbar-home-btn";
   link.setAttribute("aria-label", t("shellHomeTitle"));
   link.title = t("shellHomeTitle");
-  link.textContent = "🏠";
+  link.innerHTML = icon("home");
   menuToggle.insertAdjacentElement("afterend", link);
 }

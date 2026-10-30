@@ -25,11 +25,13 @@ export function detectTabScoreImportKind(filename: string, bytes: Uint8Array): T
   const ext = (filename.split(".").pop() || "").toLowerCase();
   if (ext === "tg") return "tuxguitar";
   if (ext === "xml" || ext === "musicxml") return "musicxml";
-  if (ext === "mxl") return "musicxml";
+  // Compressed MusicXML is a zip: alphaTab's importer unpacks it, so it takes the binary path.
+  if (ext === "mxl") return "exchange";
   if (["gp", "gp3", "gp4", "gp5", "gpx", "gp7", "ptb"].includes(ext)) return "exchange";
   if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) return "tuxguitar";
   const head = new TextDecoder().decode(bytes.slice(0, Math.min(256, bytes.length))).trimStart();
   if (head.startsWith("<?xml") || head.startsWith("<")) return "musicxml";
+  // Zip without a known extension: .mxl or GP7 — both handled by alphaTab.
   return "exchange";
 }
 

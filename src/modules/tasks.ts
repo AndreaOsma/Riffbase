@@ -18,7 +18,7 @@ export type SongTask = SongCompletenessTask;
 const TASKS_PAGE_SIZE = 10;
 
 export const fetchAllTasks = async (): Promise<SongTask[]> => {
-  const songs = await fetchJson<SongCompletenessRow[]>(API_SONGS, { credentials: "same-origin" });
+  const songs = await fetchJson<SongCompletenessRow[]>(API_SONGS, { credentials: "include" });
   const labels = {
     lyrics: t(SONG_TASK_LABEL_KEYS.lyrics),
     art: t(SONG_TASK_LABEL_KEYS.art),

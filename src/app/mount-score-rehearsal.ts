@@ -54,6 +54,7 @@ import { registerRecorderPanel } from "./score-rehearsal-recorder";
 import { registerChordPanel } from "./chord-panel";
 import { registerScalePanel } from "./scale-panel";
 import { registerSongGpAttachControls, updateSongGpAttachUi } from "./song-gp-attach";
+import { icon } from "../utils/icons";
 export type ScoreRehearsalParams = {
   APP_TITLE: string;
   ROUTE_INDEX: string;
@@ -79,6 +80,12 @@ export function mountScoreRehearsalView(cont: HTMLElement, params: ScoreRehearsa
   const contextEventLink = document.getElementById("lnk-score-open-event") as HTMLAnchorElement | null;
   const btnScorePrevSong = document.getElementById("btn-score-prev-song") as HTMLButtonElement | null;
   const btnScoreNextSong = document.getElementById("btn-score-next-song") as HTMLButtonElement | null;
+  // Without a song, show an empty state instead of an empty classic editor.
+  const syncNoSongState = () => {
+    const s = document.getElementById("song-select") as HTMLSelectElement | null;
+    document.getElementById("tab-view-panel")?.classList.toggle("no-song", !s?.value);
+  };
+  document.getElementById("song-select")?.addEventListener("change", syncNoSongState);
   initSongLinkage(es, bp).then(() => {
     const preferredSong = sidParam || session.songId;
     if (preferredSong) {
@@ -86,6 +93,7 @@ export function mountScoreRehearsalView(cont: HTMLElement, params: ScoreRehearsa
       s.value = preferredSong;
       s.dispatchEvent(new Event("change"));
     }
+    syncNoSongState();
   });
   registerScoreRehearsalTransportListeners();
   bindScoreOverlayToggles();
@@ -179,7 +187,8 @@ export function mountScoreRehearsalView(cont: HTMLElement, params: ScoreRehearsa
     const btn = document.getElementById("btn-practice-mode") as HTMLButtonElement | null;
     if (btn) {
       btn.title = active ? "Exit practice mode" : "Practice mode";
-      btn.textContent = active ? "⊠" : "⛶";
+      btn.setAttribute("aria-label", btn.title);
+      btn.innerHTML = icon(active ? "exitFullscreen" : "fullscreen");
     }
   });
 

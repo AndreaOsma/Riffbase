@@ -319,12 +319,42 @@
   font-size: 0.58rem;
 }
 
+/* Song header of the score view: title block + one row of meta (key, tempo, rehearsal). */
+.notation-song-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-4);
+  margin-top: var(--space-4);
+  padding: 0 0 var(--space-3);
+  border: none;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.notation-song-head__main { min-width: 0; }
+.notation-song-head__title {
+  margin: 0;
+  font-size: clamp(1.45rem, 1.1rem + 1.6vw, 2.2rem);
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.notation-song-head__artist {
+  margin-top: 0.15rem;
+  font-size: clamp(0.92rem, 0.85rem + 0.4vw, 1.15rem);
+  color: var(--muted);
+}
+.notation-song-head__key { font-weight: 700; color: var(--accent); }
 .notation-technical-header-meta {
   display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 0.35rem;
-  text-align: right;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
   font-family: ui-monospace, monospace;
   font-size: 0.9rem;
 }
@@ -355,12 +385,9 @@
   text-align: left;
 }
 
-.notation-header-tempo {
-  margin-top: 0.15rem;
-}
+.notation-header-tempo { margin: 0; }
 
 .notation-rehearsal-mode-btn {
-  margin-top: 0.65rem;
   font-size: 0.78rem;
   letter-spacing: 0.02em;
 }
@@ -891,16 +918,120 @@ body.notation-tab-active .rehearsal-header-optional {
   display: none !important;
 }
 
-.at-controls-panel:not([hidden]) {
-  margin-bottom: 0.5rem;
+/* AlphaTab score player bar (score-player-bar.ts) */
+.score-player-bar {
+  position: sticky;
+  top: var(--score-sticky-top, 0px);
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-bottom: 0.6rem;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
 }
-
-.at-track-list {
+.score-player-bar .spb-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  gap: 0.4rem 0.6rem;
+}
+.score-player-bar .spb-row--detail {
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--border);
+}
+.score-player-bar .spb-row--detail[hidden] { display: none; }
+.score-player-bar .spb-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+.score-player-bar .spb-label {
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.score-player-bar .spb-play,
+.score-player-bar .spb-icon {
+  min-width: 2.25rem;
+  min-height: 2.25rem;
+  padding: 0 0.6rem;
+  font-size: 0.95rem;
+}
+.score-player-bar .spb-time {
+  font-variant-numeric: tabular-nums;
+  font-size: 0.8rem;
+  color: var(--text);
+}
+.score-player-bar .spb-status {
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.score-player-bar .spb-status[hidden] { display: none; }
+.score-player-bar .spb-speed {
+  display: inline-flex;
+  align-items: center;
   gap: 0.35rem;
 }
+.score-player-bar .spb-speed input { width: 110px; }
+.score-player-bar output {
+  min-width: 2.6rem;
+  font-size: 0.75rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+}
+.score-player-bar .spb-more { margin-left: auto; font-size: 0.75rem; }
+.score-player-bar [aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  border-color: var(--accent);
+  color: var(--text);
+}
+.score-player-bar button:focus-visible,
+.score-player-bar input:focus-visible,
+.score-player-bar select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.score-player-bar button:disabled { opacity: 0.45; cursor: not-allowed; }
+.score-player-bar .spb-mixer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.9rem;
+  width: 100%;
+}
+.score-player-bar .spb-mixer[hidden] { display: none; }
+.score-player-bar .spb-track {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+.score-player-bar .spb-track-name {
+  max-width: 9rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.75rem;
+}
+.score-player-bar .spb-track input { width: 80px; }
+.score-player-bar .spb-ms { min-width: 1.8rem; font-size: 0.7rem; }
+
+@media (pointer: coarse) {
+  .score-player-bar button,
+  .score-player-bar select { min-height: 44px; min-width: 44px; }
+  .score-player-bar input[type="range"] { min-height: 44px; }
+}
+@media (max-width: 720px) {
+  .score-player-bar { border-radius: 10px; padding: 0.45rem 0.5rem; }
+  .score-player-bar .spb-speed input { width: 84px; }
+  .score-player-bar .spb-toggle { font-size: 0.75rem; }
+}
+#at-container { overflow-x: auto; }
 
 body.notation-tab-active .rehearsal-nav-songs {
   display: none;
@@ -1092,4 +1223,412 @@ body.notation-tab-active .rehearsal-legacy-only {
   .tab-tg-editor.tab-studio-canvas-panel {
     min-height: min(56vh, 480px);
   }
+}
+
+/* ── alphaTab TAB editor (score-doc-view.ts / AlphaTabEditor.ts) ───────────── */
+#tab-view-panel.score-doc-active #tab-canvas-view,
+#tab-view-panel.score-doc-active #at-gp-view {
+  display: none !important;
+}
+.score-doc[hidden],
+.score-doc-legacy-note[hidden] { display: none; }
+.score-doc {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  min-width: 0;
+}
+.score-doc-legacy-note { margin-bottom: 0.5rem; }
+.score-doc-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  font-size: 0.85rem;
+  color: var(--text);
+}
+.score-doc-banner[hidden] { display: none; }
+.score-doc-banner-actions { display: inline-flex; gap: 0.35rem; flex-wrap: wrap; }
+
+.score-editor-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+.score-editor-toolbar .se-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.4rem;
+}
+.score-editor-toolbar .se-group { display: inline-flex; flex-wrap: wrap; gap: 0.2rem; }
+.score-editor-toolbar .se-sep { width: 1px; height: 1.4rem; background: var(--border); }
+.score-editor-toolbar .se-btn {
+  min-width: 2.1rem;
+  min-height: 2.1rem;
+  padding: 0 0.5rem;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+.score-editor-toolbar [aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+  border-color: var(--accent);
+  color: var(--text);
+}
+.score-editor-toolbar button:focus-visible,
+.score-editor-toolbar input:focus-visible,
+.score-editor-toolbar select:focus-visible,
+.score-editor-toolbar summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.score-editor-toolbar button:disabled { opacity: 0.4; cursor: not-allowed; }
+.score-editor-toolbar [hidden],
+.score-player-bar [hidden] { display: none !important; }
+.score-editor-toolbar .se-status {
+  margin-left: auto;
+  font-size: 0.78rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.score-editor-toolbar .se-status[data-fill="over"] { color: var(--error, #e11d48); }
+.score-editor-toolbar .se-save { font-size: 0.75rem; color: var(--muted); min-width: 5.5rem; text-align: right; }
+.score-editor-toolbar .se-save[data-state="saved"] { color: var(--success, #16a34a); }
+.score-editor-toolbar .se-save[data-state="error"],
+.score-editor-toolbar .se-save[data-state="conflict"] { color: var(--error, #e11d48); font-weight: 600; }
+.score-editor-toolbar .se-conflict {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.5rem 0.6rem;
+  border-radius: 8px;
+  border: 1px solid var(--error, #e11d48);
+  font-size: 0.82rem;
+}
+.score-editor-toolbar .se-conflict[hidden] { display: none; }
+.score-editor-toolbar .se-more > summary {
+  cursor: pointer;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  padding: 0.15rem 0;
+}
+.score-editor-toolbar .se-more > .se-row { padding-top: 0.35rem; }
+.score-editor-toolbar .se-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.score-editor-toolbar .se-field input[type="number"] { width: 4rem; }
+.score-editor-toolbar .se-field input[type="text"] { width: 8rem; }
+.score-editor-toolbar .se-hint { margin: 0; font-size: 0.7rem; color: var(--muted); }
+.score-editor-toolbar .se-fretpad {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));
+  gap: 0.25rem;
+}
+.score-editor-toolbar .se-fretpad[hidden] { display: none; }
+.score-editor-toolbar .se-fret { min-height: 44px; font-variant-numeric: tabular-nums; }
+.score-editor-toolbar.is-readonly .se-more,
+.score-editor-toolbar.is-readonly .se-hint { display: none; }
+
+.score-doc-surface {
+  position: relative;
+  min-height: 160px;
+  overflow-x: auto;
+  border-radius: 10px;
+  outline: none;
+}
+.score-doc-surface:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+.score-edit-surface { cursor: crosshair; }
+.score-edit-cursor {
+  position: absolute;
+  z-index: 3;
+  pointer-events: none;
+  border: 2px solid var(--accent);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  transition: left 80ms ease, top 80ms ease;
+}
+.score-edit-cursor-col {
+  position: absolute;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  background: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .score-edit-cursor { transition: none; }
+}
+@media (pointer: coarse) {
+  .score-editor-toolbar .se-btn,
+  .score-editor-toolbar select,
+  .score-editor-toolbar input { min-height: 44px; }
+  .score-editor-toolbar .se-hint { display: none; }
+}
+@media (max-width: 720px) {
+  .score-editor-toolbar { padding: 0.45rem 0.5rem; }
+  .score-editor-toolbar .se-status { margin-left: 0; width: 100%; }
+  .score-editor-toolbar .se-hint { display: none; }
+  .score-player-bar .spb-more { margin-left: 0; }
+}
+
+/* Document actions + version history (score-doc-versions.ts) */
+.score-doc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+.score-doc-actions [hidden] { display: none !important; }
+.score-doc-versions {
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+.score-doc-versions[hidden] { display: none; }
+.score-doc-versions .sdv-head { display: flex; align-items: center; justify-content: space-between; }
+.score-doc-versions h3 { margin: 0; font-size: 1rem; }
+.score-doc-versions .sdv-muted { color: var(--muted); font-size: 0.78rem; }
+.score-doc-versions .sdv-empty { color: var(--muted); font-size: 0.85rem; }
+.score-doc-versions .sdv-list {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  max-height: 320px;
+  overflow-y: auto;
+}
+.score-doc-versions .sdv-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  padding: 0.45rem 0;
+  border-top: 1px solid var(--border);
+}
+.score-doc-versions .sdv-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2rem 0.6rem; font-size: 0.85rem; }
+.score-doc-versions .sdv-label { color: var(--accent); }
+.score-doc-versions .sdv-current {
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 0.05rem 0.4rem;
+  border-radius: 999px;
+  border: 1px solid var(--accent);
+}
+.score-doc-versions .sdv-actions { display: inline-flex; flex-wrap: wrap; gap: 0.25rem; }
+.score-doc-versions .sdv-preview-wrap { margin-top: 0.6rem; }
+.score-doc-versions .sdv-preview-wrap[hidden] { display: none; }
+.score-doc-versions .sdv-preview { overflow-x: auto; border-top: 1px dashed var(--border); padding-top: 0.4rem; }
+.score-doc-versions button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (pointer: coarse) {
+  .score-doc-actions .btn,
+  .score-doc-versions .btn { min-height: 44px; }
+}
+.score-doc-actions-label {
+  align-self: center;
+  margin-left: 0.4rem;
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+/* ── Score view: header (modes + file menu), dialogs, phone layout ───────────── */
+/* The classic header's instrument picker drives the canvas editor only; the new editor
+   shows the track's real instrument / tuning in its Track panel. */
+body.score-doc-on .notation-header-instrument { display: none !important; }
+.score-editor-toolbar[hidden] { display: none !important; }
+
+.score-doc-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.score-doc-modes {
+  display: inline-flex;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 80%, transparent);
+}
+.score-doc-mode {
+  min-height: 2.25rem;
+  padding: 0 1rem;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.score-doc .score-doc-mode {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  color: var(--muted);
+}
+.score-doc .score-doc-mode[aria-checked="true"] {
+  background: var(--accent) !important;
+  color: #fff !important;
+}
+.score-doc-mode[hidden] { display: none; }
+.score-doc-mode:focus-visible,
+.score-doc-menu-item:focus-visible,
+.score-doc-head button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.score-doc-save { margin-left: auto; font-size: 0.78rem; color: var(--muted); }
+.score-doc-save[data-state="saved"] { color: var(--success, #16a34a); }
+.score-doc-save[data-state="error"],
+.score-doc-save[data-state="conflict"] { color: var(--error, #e11d48); font-weight: 600; }
+.score-doc-icon { min-width: 2.25rem; font-size: 1rem; }
+.score-doc-menu-wrap { position: relative; }
+.score-doc-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 30;
+  min-width: 15rem;
+  display: flex;
+  flex-direction: column;
+  padding: 0.35rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+}
+.score-doc-menu[hidden] { display: none; }
+.score-doc-menu-item {
+  min-height: 2.5rem;
+  padding: 0 0.75rem;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.score-doc-menu-item:hover,
+.score-doc-menu-item:focus-visible { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.score-doc-menu-item[hidden] { display: none; }
+.score-doc-menu-sep { height: 1px; margin: 0.3rem 0.25rem; background: var(--border); }
+.score-doc-menu-label {
+  padding: 0.3rem 0.75rem 0.1rem;
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.score-doc-dialog {
+  width: min(720px, calc(100vw - 2rem));
+  max-height: min(80vh, 760px);
+  padding: 1rem 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface, #fff);
+  color: var(--text);
+}
+.score-doc-dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
+.score-doc-dialog-head { display: flex; align-items: center; justify-content: space-between; }
+.score-doc-dialog h2 { margin: 0; font-size: 1.1rem; }
+.score-doc-shortcuts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 0.75rem 1.5rem;
+  margin-top: 0.75rem;
+}
+.score-doc-shortcuts h3 {
+  margin: 0 0 0.35rem;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.score-doc-shortcuts dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.25rem 0.6rem;
+  margin: 0;
+  font-size: 0.85rem;
+}
+.score-doc-shortcuts dd { margin: 0; }
+.score-doc-shortcuts kbd {
+  display: inline-block;
+  min-width: 1.6rem;
+  padding: 0.05rem 0.4rem;
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: 6px;
+  font: 600 0.78rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  text-align: center;
+  background: color-mix(in srgb, var(--surface) 70%, var(--bg));
+}
+/* Tool bar hint is replaced by the ? dialog on small screens. */
+@media (max-width: 720px) {
+  .score-doc-head { gap: 0.35rem; }
+  .score-doc-mode { padding: 0 0.85rem; }
+  .score-doc-save { order: 10; width: 100%; margin-left: 0; }
+  .score-player-bar { flex-direction: row; flex-wrap: wrap; }
+  .score-player-bar .spb-row--main { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .score-player-bar .spb-row--main::-webkit-scrollbar { display: none; }
+  .score-player-bar .spb-text,
+  .score-player-bar .spb-speed .spb-label { display: none; }
+  .score-player-bar .spb-speed input { width: 72px; }
+  .score-player-bar .spb-time { white-space: nowrap; }
+  /* Edit mode: tools become a bottom sheet above the tab bar while the score scrolls
+     above it. sticky (not fixed): the glass panel's backdrop-filter would make a fixed
+     element position against the panel instead of the screen. */
+  .score-doc.is-editing #score-doc-container { order: 1; }
+  .score-doc.is-editing #score-doc-toolbar {
+    order: 2;
+    position: sticky;
+    bottom: calc(3.85rem + env(safe-area-inset-bottom, 0px));
+    z-index: 25;
+    max-height: 46vh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-radius: 16px 16px 0 0;
+    box-shadow: 0 -10px 28px rgba(0, 0, 0, 0.18);
+  }
+}
+
+/* Empty state when the score view has no song */
+.tab-view-panel .score-empty { display: none; }
+.tab-view-panel.no-song > :not(.score-empty) { display: none !important; }
+.tab-view-panel.no-song .score-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 3rem 1rem;
+  text-align: center;
+}
+.score-empty-title { margin: 0; font-size: 1.15rem; font-weight: 700; color: var(--text); }
+.score-empty-hint { margin: 0 0 0.5rem; max-width: 34rem; color: var(--muted); }
+
+@media (max-width: 720px) {
+  .notation-song-head { margin-top: var(--space-2); padding-bottom: var(--space-2); align-items: flex-start; }
+  .notation-song-head__meta { justify-content: flex-start; width: 100%; }
 }

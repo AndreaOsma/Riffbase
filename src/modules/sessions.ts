@@ -8,6 +8,7 @@ import { fetchJson, fetchOk } from "../utils/http";
 import { escapeHtml } from "../utils/sanitize";
 import { confirmAction, promptTextAction } from "../utils/ui";
 import type { ShowToast } from "../types/api";
+import { icon } from "../utils/icons";
 
 export type RenderSessionsOptions = {
   initialSessionId?: string;
@@ -68,7 +69,7 @@ export const renderSessions = (
   const renderList = async () => {
     container.innerHTML = `
       <div class="page-header">
-        <h1>📸 ${t("sessionsGalleryTitle")}</h1>
+        <h1>${icon("camera", { size: 26 })} ${t("sessionsGalleryTitle")}</h1>
         <button id="btn-new-session" class="btn btn-primary">+ ${t("sessionsNewBtn")}</button>
       </div>
       <div id="sessions-grid" class="responsive-grid-3">
@@ -77,7 +78,7 @@ export const renderSessions = (
     `;
 
     try {
-      const sessions = await fetchJson<SessionRow[]>(API_SESSIONS, { credentials: "same-origin" });
+      const sessions = await fetchJson<SessionRow[]>(API_SESSIONS, { credentials: "include" });
       const grid = document.getElementById("sessions-grid")!;
       
       if (!sessions.length) {
@@ -86,7 +87,7 @@ export const renderSessions = (
         grid.innerHTML = sessions.map((s) => `
           <div class="panel session-card" data-id="${s.id}" style="cursor:pointer; padding:0; overflow:hidden;">
             <div style="width:100%; aspect-ratio:1; background:#111; display:flex; align-items:center; justify-content:center;">
-               ${s.cover_url ? `<img src="${escapeHtml(s.cover_url)}" style="width:100%; height:100%; object-fit:cover;" />` : "📷"}
+               ${s.cover_url ? `<img src="${escapeHtml(s.cover_url)}" style="width:100%; height:100%; object-fit:cover;" alt="" />` : `<span style="color:var(--muted); line-height:0;" aria-hidden="true">${icon("camera", { size: 40 })}</span>`}
             </div>
             <div style="padding:1rem;">
                <strong>${escapeHtml(s.title)}</strong>
@@ -108,7 +109,7 @@ export const renderSessions = (
             method: "POST", 
             headers: {"Content-Type":"application/json"}, 
             body: JSON.stringify({ title, session_date: today }), 
-            credentials: "same-origin" 
+            credentials: "include" 
           });
           renderList();
         }
@@ -118,7 +119,7 @@ export const renderSessions = (
 
   const renderDetail = async (id: string) => {
     container.innerHTML = `<div class="empty-state">${t("dashLoading")}</div>`;
-    const s = await fetchJson<SessionRow>(`${API_SESSIONS}/${id}`, { credentials: "same-origin" });
+    const s = await fetchJson<SessionRow>(`${API_SESSIONS}/${id}`, { credentials: "include" });
     let selectedPhotoIds = new Set<number>();
     
     container.innerHTML = `
@@ -174,13 +175,13 @@ export const renderSessions = (
     };
 
     const loadPhotos = async () => {
-       const detail = await fetchJson<SessionRow>(`${API_SESSIONS}/${id}`, { credentials: "same-origin" });
+       const detail = await fetchJson<SessionRow>(`${API_SESSIONS}/${id}`, { credentials: "include" });
        const photoCont = document.getElementById("session-photos")!;
        photoCont.innerHTML = (detail.photos || []).map((photo) => `
          <div class="panel photo-item" style="padding:0.3rem; position:relative; overflow:hidden; aspect-ratio:1; background:rgba(255,255,255,0.02);">
             <input class="photo-select" type="checkbox" data-pid="${photo.id}" style="position:absolute; left:6px; top:6px; z-index:2; width:18px; height:18px;" ${selectedPhotoIds.has(photo.id) ? "checked" : ""} />
             <img src="${escapeHtml(photo.image_url)}" class="zoomable" style="width:100%; height:100%; object-fit:cover; border-radius:4px;" />
-            <button class="btn btn-ghost btn-compact session-photo-del" data-pid="${photo.id}" style="position:absolute; right:6px; top:6px; color:#ffb3b3; background:rgba(0,0,0,0.4); border-radius:50%; width:24px; height:24px;">✕</button>
+            <button class="btn btn-ghost btn-compact session-photo-del" data-pid="${photo.id}" style="position:absolute; right:6px; top:6px; color:#ffb3b3; background:rgba(0,0,0,0.4); border-radius:50%; width:24px; height:24px;" aria-label="${t("genericDelete")}">${icon("close", { size: 14 })}</button>
          </div>
        `).join("");
 
@@ -204,7 +205,7 @@ export const renderSessions = (
              pendingMessage: t("sessionPhotoPendingDelete"),
              showToast,
              onCommit: async () => {
-               await fetchOk(`${API_SESSIONS}/${id}/photos/${pid}`, { method: "DELETE", credentials: "same-origin" });
+               await fetchOk(`${API_SESSIONS}/${id}/photos/${pid}`, { method: "DELETE", credentials: "include" });
                await loadPhotos();
              },
              onUndoMessage: t("sessionPhotoNotDeleted"),
@@ -227,7 +228,7 @@ export const renderSessions = (
         pendingMessage: t("sessionPendingDelete"),
         showToast,
         onCommit: async () => {
-          await fetchOk(`${API_SESSIONS}/${id}`, { method: "DELETE", credentials: "same-origin" });
+          await fetchOk(`${API_SESSIONS}/${id}`, { method: "DELETE", credentials: "include" });
           renderList();
         },
         onUndoMessage: t("sessionNotDeleted"),
@@ -247,7 +248,7 @@ export const renderSessions = (
            method: "POST",
            headers: { "Content-Type": "application/json" },
            body: JSON.stringify({ image_url: imageUrl }),
-           credentials: "same-origin",
+           credentials: "include",
          });
        }
        (document.getElementById("input-session-file") as HTMLInputElement).value = "";
@@ -263,7 +264,7 @@ export const renderSessions = (
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ cover_url: imageUrl }),
-        credentials: "same-origin"
+        credentials: "include"
       });
       showToast(t("toastCoverSaved"), "success");
       renderDetail(id);
@@ -303,7 +304,7 @@ export const renderSessions = (
         showToast,
         onCommit: async () => {
           await Promise.all(selectedIds.map((pid) =>
-            fetchOk(`${API_SESSIONS}/${id}/photos/${pid}`, { method: "DELETE", credentials: "same-origin" })
+            fetchOk(`${API_SESSIONS}/${id}/photos/${pid}`, { method: "DELETE", credentials: "include" })
           ));
           selectedPhotoIds.clear();
           await loadPhotos();

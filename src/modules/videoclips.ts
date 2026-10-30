@@ -268,8 +268,8 @@ export const renderVideoclips = async (container: HTMLElement, showToast: ShowTo
   let events: EventOption[] = [];
 
   container.innerHTML = `
+    <div class="page-header"><h1>${t("videoclipsTitle")}</h1></div>
     <section class="panel">
-      <h1 style="margin-top:0;">${t("videoclipsTitle")}</h1>
       <div id="videoclips-context-filters" style="display:flex; gap:0.4rem; flex-wrap:wrap; margin-bottom:0.5rem;"></div>
       <div id="videoclips-air-filters" style="display:flex; gap:0.4rem; flex-wrap:wrap; margin-bottom:0.5rem;"></div>
       <div id="videoclips-filters" style="display:flex; gap:0.4rem; flex-wrap:wrap; margin-bottom:1rem;"></div>
@@ -314,7 +314,7 @@ export const renderVideoclips = async (container: HTMLElement, showToast: ShowTo
           <p id="videoclip-kind-hint" style="font-size:0.78rem; color:var(--muted); margin:0;"></p>
           <p id="videoclip-air-hint" style="font-size:0.78rem; color:var(--muted); margin:0 0 0.5rem;"></p>
           <div id="videoclip-upload-row" style="display:flex; gap:0.6rem; flex-wrap:wrap; align-items:center;">
-            <input id="videoclip-file" type="file" accept="video/*" />
+            <input id="videoclip-file" type="file" accept="video/*" aria-label="${t("videoclipsFileLabel")}" />
             <button id="videoclip-upload-btn" class="btn btn-primary" type="button">${t("videoclipsUploadBtn")}</button>
           </div>
           <div id="videoclip-file-preview" class="videoclip-file-preview" hidden></div>
@@ -410,9 +410,9 @@ export const renderVideoclips = async (container: HTMLElement, showToast: ShowTo
 
   try {
     const [songRows, setlistRows, eventRows] = await Promise.all([
-      fetchJson<SongOption[]>(API_SONGS, { credentials: "same-origin" }),
-      fetchJson<SetlistOption[]>(API_SETLISTS, { credentials: "same-origin" }),
-      fetchJson<EventOption[]>(API_EVENTS, { credentials: "same-origin" }),
+      fetchJson<SongOption[]>(API_SONGS, { credentials: "include" }),
+      fetchJson<SetlistOption[]>(API_SETLISTS, { credentials: "include" }),
+      fetchJson<EventOption[]>(API_EVENTS, { credentials: "include" }),
     ]);
     songs = songRows
       .map((s) => ({ id: Number(s.id), title: String(s.title || "").trim() }))
@@ -517,7 +517,7 @@ export const renderVideoclips = async (container: HTMLElement, showToast: ShowTo
     const qs = params.toString() ? `?${params}` : "";
     let rows: VideoClip[] = [];
     try {
-      rows = await fetchJson<VideoClip[]>(`${API_VIDEOCLIPS}${qs}`, { credentials: "same-origin" });
+      rows = await fetchJson<VideoClip[]>(`${API_VIDEOCLIPS}${qs}`, { credentials: "include" });
     } catch {
       listEl.innerHTML = `<p style="margin:0; color:var(--muted);">${t("videoclipsLoadFail")}</p>`;
       return;
@@ -559,7 +559,7 @@ export const renderVideoclips = async (container: HTMLElement, showToast: ShowTo
       btn.addEventListener("click", async () => {
         const id = Number.parseInt((btn as HTMLElement).getAttribute("data-id") || "", 10);
         if (!id) return;
-        await fetchOk(`${API_VIDEOCLIPS}/${id}`, { method: "DELETE", credentials: "same-origin" });
+        await fetchOk(`${API_VIDEOCLIPS}/${id}`, { method: "DELETE", credentials: "include" });
         showToast(t("videoclipsDeleted"), "success", 1200);
         await renderList();
       });
@@ -646,7 +646,7 @@ export const renderVideoclips = async (container: HTMLElement, showToast: ShowTo
     if (pendingUploadInsights?.locationLabel) {
       formData.append("location_label", pendingUploadInsights.locationLabel);
     }
-    await fetchOk(API_VIDEOCLIPS, { method: "POST", body: formData, credentials: "same-origin" });
+    await fetchOk(API_VIDEOCLIPS, { method: "POST", body: formData, credentials: "include" });
     if (fileInput) fileInput.value = "";
     pendingUploadInsights = null;
     if (previewObjectUrl) {
@@ -687,7 +687,7 @@ export const renderVideoclips = async (container: HTMLElement, showToast: ShowTo
         youtube_air_status: "on_air",
         ...linkPayload(linkType, targetId),
       }),
-      credentials: "same-origin",
+      credentials: "include",
     });
     if (ytInput) ytInput.value = "";
     showToast(t("videoclipsYoutubeLinked"), "success", 1400);

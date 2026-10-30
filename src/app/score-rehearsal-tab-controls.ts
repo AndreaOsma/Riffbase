@@ -22,6 +22,7 @@ import {
 import { readRehearsalPrefs, writeRehearsalPrefs } from "../utils/rehearsal-prefs";
 import { renderTabPreviewGrid } from "../utils/tab-preview-grid";
 import {
+  exportCanvasTabAsWav,
   playCanvasTabViaAlphaTab,
   stopCanvasTabPlayback,
 } from "./notation-view";
@@ -35,6 +36,8 @@ import {
   startTabSimulation,
   stopTabSimulation,
 } from "./rehearsal-session";
+import { icon } from "../utils/icons";
+import { escapeHtml } from "../utils/sanitize";
 
 export type ScoreRehearsalTabControlRefs = {
   songSelect: HTMLSelectElement | null;
@@ -403,7 +406,7 @@ E| - - - - - - - -`;
       if (RS.tabSimPlaying) {
         stopCanvasTabPlayback();
         RS.tabSimPlaying = false;
-        if (btn) btn.textContent = `▶ ${t("scoreTabPlay")}`;
+        if (btn) btn.innerHTML = `${icon("play", { size: 16 })} ${escapeHtml(t("scoreTabPlay"))}`;
         setTabStatus(t("tabSimStopped"));
         return;
       }
@@ -416,7 +419,7 @@ E| - - - - - - - -`;
         return;
       }
       RS.tabSimPlaying = true;
-      if (btn) btn.textContent = "⏹";
+      if (btn) btn.innerHTML = `${icon("stop", { size: 16 })} ${escapeHtml(t("tabSimStopSimulator"))}`;
       return;
     }
     if (RS.tabSimPlaying) {
@@ -496,7 +499,9 @@ E| - - - - - - - -`;
     if (!tabEditor) return;
     if (isTabCanvasJson(tabEditor.value)) {
       showToast(t("toastWavGenerating"), "info", 1200);
-      void playCanvasTabViaAlphaTab();
+      void exportCanvasTabAsWav(`tab_${Date.now()}`).then((ok) =>
+        showToast(ok ? t("toastWavExported") : t("toastNoTabExport"), ok ? "success" : "error", 1600),
+      );
       return;
     }
     const raw = tabEditor.value;

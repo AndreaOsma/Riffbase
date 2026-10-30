@@ -4,7 +4,7 @@ import type { ToneAssetRow } from "../types/tone-assets";
 
 export async function listToneAssets(songId: number): Promise<ToneAssetRow[]> {
   return fetchJson<ToneAssetRow[]>(`${API_SONGS}/${songId}/tone-assets`, {
-    credentials: "same-origin",
+    credentials: "include",
   });
 }
 
@@ -15,14 +15,14 @@ export async function uploadToneAsset(
   return fetchJson<ToneAssetRow>(`${API_SONGS}/${songId}/tone-assets`, {
     method: "POST",
     body: form,
-    credentials: "same-origin",
+    credentials: "include",
   });
 }
 
 export async function deleteToneAsset(songId: number, assetId: number): Promise<void> {
   await fetchOk(`${API_SONGS}/${songId}/tone-assets/${assetId}`, {
     method: "DELETE",
-    credentials: "same-origin",
+    credentials: "include",
   });
 }
 

@@ -23,7 +23,6 @@ interface ImportMetaEnv {
   readonly VITE_ROUTE_NEW_LYRICS?: string;
   readonly VITE_LOCALE_FIXED?: string;
   readonly VITE_APP_RUNTIME?: string;
-  readonly VITE_BILLING_ENABLED?: string;
   readonly VITE_SAAS_PORTAL_ENABLED?: string;
   readonly VITE_SAAS_CONTROL_PLANE?: string;
   readonly VITE_MULTITENANCY_ENABLED?: string;

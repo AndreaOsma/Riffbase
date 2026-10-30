@@ -285,7 +285,7 @@ export function mountToolsPage(cont: HTMLElement, showToast: (msg: string, varia
     if (!historyBody) return;
     historyBody.innerHTML = `<tr><td colspan="6" class="label-muted">${escapeHtml(tr("toolsHistoryLoading"))}</td></tr>`;
     try {
-      const rows = await fetchJson<HistoryRow[]>(`${API_TRANSCRIPTION_HISTORY}?limit=50`, { credentials: "same-origin" });
+      const rows = await fetchJson<HistoryRow[]>(`${API_TRANSCRIPTION_HISTORY}?limit=50`, { credentials: "include" });
       if (!rows.length) {
         historyBody.innerHTML = `<tr><td colspan="6" class="label-muted">${escapeHtml(tr("toolsHistoryEmpty"))}</td></tr>`;
         return;
@@ -417,7 +417,7 @@ export function mountToolsPage(cont: HTMLElement, showToast: (msg: string, varia
     if (progWrap.classList.contains("is-active")) repaintProgress();
   });
 
-  fetchJson<SongRow[]>(API_SONGS, { credentials: "same-origin" })
+  fetchJson<SongRow[]>(API_SONGS, { credentials: "include" })
     .then((rows) => {
       sel.innerHTML = `<option value="">${escapeHtml(tr("songChoose"))}</option>`;
       for (const r of rows) {
